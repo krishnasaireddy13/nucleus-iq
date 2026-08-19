@@ -1,1 +1,10 @@
+node_modules
+dist
+.env
+.env.local
 .vercel
+__pycache__
+*.pyc
+training/Model/
+*.gguf
+.system_generated/
