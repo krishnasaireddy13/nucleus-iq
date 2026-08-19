@@ -3,7 +3,7 @@ import { FSSAIRuleRecord } from '../types/fssaiRule';
 import { evaluateDynamicRules } from './dynamicRuleEvaluator';
 import { getStoredDynamicRules } from './ruleStorage';
 
-export const BACKEND_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const BACKEND_URL = import.meta.env.VITE_API_URL || 'https://nucleus-iq.onrender.com';
 
 export interface BackendStatus {
   isOnline: boolean;

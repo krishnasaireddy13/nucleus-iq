@@ -53,4 +53,7 @@ def run_preflight_checks():
 if __name__ == "__main__":
     run_preflight_checks()
     import uvicorn
-    uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=True)
+    import os
+    # Do not enable watchfiles reload in production / cloud container to prevent Rust file descriptor leaks
+    is_prod = os.getenv("ENVIRONMENT", "production") == "production" or os.getenv("RENDER") or os.getenv("PORT")
+    uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=not is_prod)

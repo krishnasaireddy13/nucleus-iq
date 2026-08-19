@@ -11,8 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend source code & databases
+# Copy backend source code, execution engine & databases
 COPY app/ ./app/
+COPY execution_engine/ ./execution_engine/
 COPY local_data/ ./local_data/
 COPY run.py .
 
