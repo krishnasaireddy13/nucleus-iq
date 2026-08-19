@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 100" fill="none">
+  <defs>
+    <linearGradient id="nucleusRibbon" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#047857" />
+      <stop offset="50%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#34D399" />
+    </linearGradient>
+
+    <linearGradient id="nucleusPillar" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+
+    <filter id="nucleusGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3.5" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  {/* Left Vertical Foundation Pillar */}
+  <rect
+    x="11"
+    y="20"
+    width="13"
+    height="60"
+    rx="6.5"
+    fill="url(#nucleusPillar)"
+  />
+
+  {/* Dynamic N-Ribbon Checkmark */}
+  <path
+    d="M 17.5 28 L 52 74 C 55 78, 61 78, 64 74 L 98 16"
+    fill="none"
+    stroke="url(#nucleusRibbon)"
+    stroke-width="13"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    filter="url(#nucleusGlow)"
+  />
+
+  {/* Accent Core Node */}
+  <circle cx="98" cy="16" r="4.5" fill="#F59E0B" />
+</svg>

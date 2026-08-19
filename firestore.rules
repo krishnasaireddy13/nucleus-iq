@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Security Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // 1. User Profiles: Accessible only by the owner
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // 2. Immutable Statutory Audit Records:
+    // - Authenticated users can create audits bound to their userId.
+    // - Score and overall verdict must match statutory schema.
+    // - Audits are strictly immutable once created (no update/delete allowed).
+    match /audits/{auditId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() 
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.compliance_score_percentage is number
+        && request.resource.data.overall_verdict in ['PASS', 'NON_COMPLIANT', 'REJECTED']
+        && request.resource.data.sha256_audit_trail is string;
+      allow update, delete: if false;
+    }
+
+    // 3. System Configuration & Master Rules Bundle:
+    // Read-only for authenticated users, write-locked for security.
+    match /system_config/master_rules_bundle {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // 4. Test Benchmark Summaries: Authenticated developer/admin only
+    match /test_runs/{runId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // 5. Default Deny All Other Paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# 1. Path to your GGUF file
+FROM ./training/Model/Qwen2.5-7B-Instruct.Q4_K_M.gguf
+
+# 2. Memory & performance optimizations
+PARAMETER num_ctx 2048
+PARAMETER temperature 0.1
+PARAMETER top_p 0.9
+PARAMETER stop "<|im_start|>"
+PARAMETER stop "<|im_end|>"
+
+# 3. Regulatory compliance system prompt
+SYSTEM """You are the Principal Food Regulatory Compliance Officer for Indian Food Safety Law. Evaluate packaging claims, cite exact FSSAI, Legal Metrology, and BIS clauses, and provide legally actionable remediation notes."""
