@@ -10,6 +10,7 @@ import { FSSAILabelAuditPayload } from '../../types/fssaiAudit';
 import { COMPLIANT_MILK_POWDER_PAYLOAD, ALMOND_FLAVOURED_MILK_PAYLOAD } from '../../lib/samplePayloads';
 import { getStoredDynamicRules } from '../../lib/ruleStorage';
 import { getStoredModules, getStoredAttributes } from '../../lib/taxonomyStorage';
+import { Footer } from '../Footer';
 
 interface HomePageProps {
   onStartNewAudit: () => void;
@@ -17,6 +18,7 @@ interface HomePageProps {
   onOpenScanner: () => void;
   onOpenDashboard: () => void;
   onQuickLoadSample: (payload: FSSAILabelAuditPayload) => void;
+  onOpenFeedback?: (appType: 'labelmate' | 'recipe_mate') => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -25,6 +27,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenScanner,
   onOpenDashboard,
   onQuickLoadSample,
+  onOpenFeedback,
 }) => {
   const activeRules = getStoredDynamicRules();
   const totalRulesCount = activeRules.length;
@@ -279,6 +282,14 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Embedded Modern Responsive Footer */}
+      <Footer
+        onLaunchLabelMate={onStartNewAudit}
+        onLaunchRecipeMate={() => { window.location.hash = '/formulation'; }}
+        onLaunchWorkspace={onOpenRulesManager}
+        onOpenFeedback={onOpenFeedback}
+      />
     </div>
   );
 };

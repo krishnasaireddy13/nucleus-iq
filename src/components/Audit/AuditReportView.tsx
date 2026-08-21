@@ -38,6 +38,7 @@ interface AuditReportViewProps {
   engineSource?: string;
   onGoToLabel?: () => void;
   onRulesUpdated?: () => void;
+  onOpenFeedback?: (appType: 'labelmate' | 'recipe_mate') => void;
 }
 
 export const AuditReportView: React.FC<AuditReportViewProps> = ({
@@ -45,6 +46,7 @@ export const AuditReportView: React.FC<AuditReportViewProps> = ({
   payload,
   engineSource = 'Nucleus IQ Statutory Compliance Engine v3.0',
   onGoToLabel,
+  onOpenFeedback,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'VIOLATIONS' | 'TAXONOMY' | 'CHECKLIST'>('VIOLATIONS');
   const [searchTerm, setSearchTerm] = useState('');
@@ -123,15 +125,15 @@ export const AuditReportView: React.FC<AuditReportViewProps> = ({
     taxonomyPage * taxonomyPageSize
   );
 
-  const productName = payload?.product_metadata?.product_name || 'Almond Flavoured Milk Drink';
-  const brandName = payload?.product_metadata?.brand_name || 'NutriPure';
-  const category = payload?.product_metadata?.category || 'Dairy-based Drinks';
-  const fcsCode = payload?.product_metadata?.fcs_category_code || '01.1.2';
-  const fssaiLic = payload?.fssai_and_logos?.fssai_license_number || '10020011000123';
-  const netQty = payload?.product_metadata?.net_quantity || '200 ml';
+  const productName = payload?.product_metadata?.product_name || 'Unnamed Product';
+  const brandName = payload?.product_metadata?.brand_name || '—';
+  const category = payload?.product_metadata?.category || '—';
+  const fcsCode = payload?.product_metadata?.fcs_category_code || '—';
+  const fssaiLic = payload?.fssai_and_logos?.fssai_license_number || '—';
+  const netQty = payload?.product_metadata?.net_quantity || payload?.traceability_and_legal?.net_quantity || '—';
 
   const isPass = summary.overall_status === 'PASS' || summary.overall_status === 'COMPLIANT';
-  const score = summary.compliance_score_percentage ?? summary.health_score ?? (isPass ? 100 : 42);
+  const score = summary.compliance_score_percentage ?? summary.health_score ?? (isPass ? 100 : 0);
 
   const critCount = summary.critical_violations_count ?? violations.filter((v) => v.severity === 'CRITICAL').length;
   const majCount = summary.major_violations_count ?? violations.filter((v) => v.severity === 'MAJOR').length;
@@ -343,6 +345,17 @@ export const AuditReportView: React.FC<AuditReportViewProps> = ({
                 </button>
               )}
 
+              {onOpenFeedback && (
+                <button
+                  onClick={() => onOpenFeedback('labelmate')}
+                  className="btn-modern-secondary text-xs border-indigo-200 text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 flex items-center gap-1.5 font-bold cursor-pointer"
+                  title="Share feedback or suggest statutory improvements"
+                >
+                  <Sparkles className="w-4 h-4 text-indigo-600" />
+                  <span>Give Feedback &amp; Improvements</span>
+                </button>
+              )}
+
               <button
                 onClick={handlePreviewPdf}
                 disabled={isPreviewLoading}
@@ -362,6 +375,33 @@ export const AuditReportView: React.FC<AuditReportViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Post-Audit Feedback & Continuous Improvement Banner */}
+          {onOpenFeedback && (
+            <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/90 via-indigo-50/60 to-white border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <span>Help Us Improve Regulatory Accuracy &amp; Audit Engine</span>
+                    <span className="pill-badge pill-brand text-[9px] font-mono">CONTINUOUS IMPROVEMENT</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                    Did you spot any rule discrepancy or have ideas to improve this audit dossier? Share your formal feedback with our development team.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onOpenFeedback('labelmate')}
+                className="btn-modern-primary text-xs py-2 px-4 whitespace-nowrap bg-indigo-600 hover:bg-indigo-700 border-indigo-600 font-bold flex-shrink-0 cursor-pointer"
+              >
+                <span>Give Feedback</span>
+              </button>
+            </div>
+          )}
 
           {/* KPI Scorecard Grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

@@ -8,6 +8,8 @@ import {
   getStoredLocalProducts,
   getStoredCustomRules,
   saveStoredCustomRules,
+  getWorkspaceActiveSession,
+  signOutWorkspace
 } from './lib/firebase';
 import { ActiveTabType } from './components/Header';
 import { ApiKeyModal } from './components/ApiKeyModal';
@@ -25,22 +27,37 @@ import { LabelScanner } from './components/LabelScanner/LabelScanner';
 
 import { LandingPortalHub } from './components/Navigation/LandingPortalHub';
 import { CorporateSaaSShell } from './components/Navigation/CorporateSaaSShell';
+import { LabelMateHomeView } from './components/Audit/LabelMateHomeView';
 import { AuditDashboardContainer } from './components/Audit/AuditDashboard';
 import { MultiTabForm, createBlankPayload } from './components/Audit/MultiTabForm';
 import { AboutPage } from './components/About/AboutPage';
 import { FSSAILabelAuditPayload } from './types/fssaiAudit';
 import { FSSAIRuleRecord } from './types/fssaiRule';
-import { ALMOND_FLAVOURED_MILK_PAYLOAD, COMPLIANT_MILK_POWDER_PAYLOAD } from './lib/samplePayloads';
+import { ALMOND_FLAVOURED_MILK_PAYLOAD, COMPLIANT_MILK_POWDER_PAYLOAD, NON_COMPLIANT_BAR_PAYLOAD } from './lib/samplePayloads';
 import { AppLoader } from './components/Loader/AppLoader';
 import { ErrorBoundary } from './components/ErrorPage/ErrorBoundary';
-import { Logo } from './components/Logo';
-import { ArrowLeft, BookOpen, Database } from 'lucide-react';
+import { FeedbackModal } from './components/Feedback/FeedbackModal';
+import { WorkspaceAuthGate } from './components/Workspace/WorkspaceAuthGate';
+import { WorkspaceShell } from './components/Workspace/WorkspaceShell';
+import { ApplicationType } from './types/feedback';
 
-export type PortalViewMode = 'hub' | 'labelmate' | 'recipe_mate' | 'rules_matrix';
+export type PortalViewMode = 'hub' | 'labelmate' | 'recipe_mate' | 'workspace';
 
 export function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [loaderProgress, setLoaderProgress] = useState(25);
+
+  // Workspace Auth User Session
+  const [workspaceUser, setWorkspaceUser] = useState<{
+    email: string;
+    name?: string;
+    photoURL?: string;
+    role?: string;
+  } | null>(() => getWorkspaceActiveSession());
+
+  // Feedback Modal State
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const [feedbackAppType, setFeedbackAppType] = useState<ApplicationType>('labelmate');
 
   // App launch loading splash effect
   useEffect(() => {
@@ -59,8 +76,8 @@ export function App() {
 
   const getInitialPortalAndTab = (): { portal: PortalViewMode; tab: ActiveTabType } => {
     const hash = window.location.hash.toLowerCase().replace(/^#\/?/, '');
-    if (hash === 'rules' || hash === 'library' || hash === 'matrix' || hash === 'law-matrix') {
-      return { portal: 'rules_matrix', tab: 'rules' };
+    if (hash === 'workspace' || hash === 'rules' || hash === 'library' || hash === 'matrix' || hash === 'law-matrix') {
+      return { portal: 'workspace', tab: 'rules' };
     }
     if (hash === 'recipe' || hash === 'formulation' || hash === 'rd') {
       return { portal: 'recipe_mate', tab: 'formulation' };
@@ -68,8 +85,11 @@ export function App() {
     if (hash === 'icmr' || hash === 'codex' || hash === 'recipe-specs') {
       return { portal: 'recipe_mate', tab: 'icmr' };
     }
-    if (hash === 'dashboard' || hash === 'audit') {
+    if (hash === 'dashboard' || hash === 'audit' || hash === 'dossier') {
       return { portal: 'labelmate', tab: 'dashboard' };
+    }
+    if (hash === 'labelmate' || hash === 'labelmate-home') {
+      return { portal: 'labelmate', tab: 'home' };
     }
     if (hash === 'form' || hash === 'new') {
       return { portal: 'labelmate', tab: 'form' };
@@ -108,11 +128,48 @@ export function App() {
       setPortalMode('labelmate');
       setActiveTabState('dashboard');
       window.location.hash = '#/dashboard';
+    } else if (tab === 'home' && portalMode === 'labelmate') {
+      setActiveTabState('home');
+      window.location.hash = '#/labelmate';
+    } else if (tab === 'home' && portalMode === 'hub') {
+      setActiveTabState('home');
+      window.location.hash = '#/';
     } else {
       setActiveTabState(tab);
       window.location.hash = `#/${tab}`;
     }
   };
+
+  // Re-verify session on window focus or user activity (inactivity check)
+  useEffect(() => {
+    const checkSession = () => {
+      const active = getWorkspaceActiveSession();
+      if (!active && workspaceUser) {
+        setWorkspaceUser(null);
+      }
+    };
+
+    const handleActivity = () => {
+      if (workspaceUser) {
+        const active = getWorkspaceActiveSession();
+        if (!active) {
+          setWorkspaceUser(null);
+        }
+      }
+    };
+
+    window.addEventListener('focus', checkSession);
+    window.addEventListener('click', handleActivity);
+    window.addEventListener('keydown', handleActivity);
+    const interval = setInterval(checkSession, 60000); // Check every minute
+
+    return () => {
+      window.removeEventListener('focus', checkSession);
+      window.removeEventListener('click', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      clearInterval(interval);
+    };
+  }, [workspaceUser]);
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -127,8 +184,9 @@ export function App() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [customRules, setCustomRules] = useState<RegulatoryRule[]>(() => getStoredCustomRules());
 
-  // Active Product Payload State for FSSAI Schema
-  const [auditPayload, setAuditPayload] = useState<FSSAILabelAuditPayload>(ALMOND_FLAVOURED_MILK_PAYLOAD);
+  // Active Product Payload State for FSSAI Schema (Clean Blank by Default)
+  const [auditPayload, setAuditPayload] = useState<FSSAILabelAuditPayload>(() => createBlankPayload());
+  const [auditSubTab, setAuditSubTab] = useState<'report' | 'label' | 'heatmap' | 'testsuite' | 'database'>('report');
 
   // Active Legacy Product State
   const [currentProduct, setCurrentProduct] = useState<Product>(() => {
@@ -149,22 +207,31 @@ export function App() {
   // Handlers for portal navigation
   const handleLaunchLabelMate = () => {
     setPortalMode('labelmate');
-    setActiveTab('dashboard');
+    setActiveTabState('home');
+    setAuditSubTab('report');
+    window.location.hash = '#/labelmate';
   };
 
   const handleLaunchRecipeMate = () => {
     setPortalMode('recipe_mate');
-    setActiveTab('formulation');
+    setActiveTabState('formulation');
+    window.location.hash = '#/recipe';
   };
 
-  const handleOpenRulesMatrixPage = () => {
-    setPortalMode('rules_matrix');
-    setActiveTab('rules');
+  const handleLaunchWorkspace = () => {
+    setPortalMode('workspace');
+    window.location.hash = '#/workspace';
   };
 
   const handleBackToHub = () => {
     setPortalMode('hub');
-    setActiveTab('home');
+    setActiveTabState('home');
+    window.location.hash = '#/';
+  };
+
+  const handleOpenFeedback = (appType: ApplicationType) => {
+    setFeedbackAppType(appType);
+    setIsFeedbackOpen(true);
   };
 
   const handleNewProduct = () => {
@@ -177,6 +244,11 @@ export function App() {
     setAuditPayload(updatedPayload);
     setPortalMode('labelmate');
     setActiveTab('dashboard');
+  };
+
+  const handleSignOutWorkspace = async () => {
+    await signOutWorkspace();
+    setWorkspaceUser(null);
   };
 
   if (isInitialLoading) {
@@ -192,148 +264,127 @@ export function App() {
         <LandingPortalHub
           onLaunchLabelMate={handleLaunchLabelMate}
           onLaunchRecipeMate={handleLaunchRecipeMate}
-          onOpenRulesPage={handleOpenRulesMatrixPage}
+          onLaunchWorkspace={handleLaunchWorkspace}
+          onOpenFeedback={handleOpenFeedback}
         />
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* 2. DEDICATED FULL-SCREEN STATUTORY RULE MATRIX PAGE           */}
+      {/* 2. DEDICATED TEAM WORKSPACE (GOOGLE SIGN-IN & WHITELIST DB)   */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {portalMode === 'rules_matrix' && (
-        <div className="h-screen bg-slate-50 text-slate-900 flex flex-col font-sans overflow-hidden">
-          {/* Header Bar for Rule Matrix Page */}
-          <header className="h-16 bg-white border-b border-slate-200 px-6 sm:px-12 flex items-center justify-between flex-shrink-0 z-30 shadow-xs">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleBackToHub}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Return to Enterprise Hub</span>
-              </button>
-
-              <div className="h-5 w-px bg-slate-200" />
-
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-sky-600" />
-                <span className="font-bold text-sm text-slate-900">
-                  Statutory Rule Matrix &amp; Attribute Library Console
-                </span>
-                <span className="badge-corporate badge-brand font-mono">
-                  2,846 STATUTORY RULES
-                </span>
-              </div>
-            </div>
-
-            <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-slate-600">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>Catalog Status: <strong>LIVE VERIFIED</strong></span>
-            </div>
-          </header>
-
-          {/* Main Content Area */}
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6 overflow-y-auto h-full">
-            {activeTab === 'rules' && (
-              <RulesManager
-                onRulesUpdated={() => {}}
-                onOpenAddRulePage={() => {
-                  setRuleToEditRecord(null);
-                  setActiveTab('add-rule');
-                }}
-                onOpenEditRulePage={(targetRule) => {
-                  setRuleToEditRecord(targetRule);
-                  setActiveTab('add-rule');
-                }}
-                onOpenAddAttributePage={() => {
-                  setAttributeToEditRecord(null);
-                  setActiveTab('edit-attribute');
-                }}
-                onOpenEditAttributePage={(targetAttr) => {
-                  setAttributeToEditRecord(targetAttr);
-                  setActiveTab('edit-attribute');
-                }}
-                onOpenAddCategoryPage={() => {
-                  setCategoryToEditRecord(null);
-                  setActiveTab('edit-category');
-                }}
-                onOpenEditCategoryPage={(targetCat) => {
-                  setCategoryToEditRecord(targetCat);
-                  setActiveTab('edit-category');
-                }}
-                onOpenAddModulePage={() => {
-                  setModuleToEditRecord(null);
-                  setActiveTab('edit-module');
-                }}
-                onOpenEditModulePage={(targetMod) => {
-                  setModuleToEditRecord(targetMod);
-                  setActiveTab('edit-module');
-                }}
-              />
-            )}
-
-            {activeTab === 'add-rule' && (
-              <RuleEditorPage
-                ruleToEdit={ruleToEditRecord}
-                onRuleSaved={() => {
-                  setRuleToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-                onCancel={() => {
-                  setRuleToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-              />
-            )}
-
-            {activeTab === 'edit-attribute' && (
-              <AttributeEditorPage
-                attributeToEdit={attributeToEditRecord}
-                onSaved={() => {
-                  setAttributeToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-                onCancel={() => {
-                  setAttributeToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-              />
-            )}
-
-            {activeTab === 'edit-category' && (
-              <CategoryEditorPage
-                categoryToEdit={categoryToEditRecord}
-                onSaved={() => {
-                  setCategoryToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-                onCancel={() => {
-                  setCategoryToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-              />
-            )}
-
-            {activeTab === 'edit-module' && (
-              <ModuleEditorPage
-                moduleToEdit={moduleToEditRecord}
-                onSaved={() => {
-                  setModuleToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-                onCancel={() => {
-                  setModuleToEditRecord(null);
-                  setActiveTab('rules');
-                }}
-              />
-            )}
-          </main>
-        </div>
+      {portalMode === 'workspace' && (
+        <>
+          {!workspaceUser ? (
+            <WorkspaceAuthGate
+              onAuthenticated={(session) => setWorkspaceUser(session)}
+              onBackToHub={handleBackToHub}
+            />
+          ) : (
+            <>
+              {activeTab === 'add-rule' ? (
+                <div className="h-screen bg-slate-50 p-6 overflow-y-auto">
+                  <RuleEditorPage
+                    ruleToEdit={ruleToEditRecord}
+                    onRuleSaved={() => {
+                      setRuleToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                    onCancel={() => {
+                      setRuleToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                  />
+                </div>
+              ) : activeTab === 'edit-attribute' ? (
+                <div className="h-screen bg-slate-50 p-6 overflow-y-auto">
+                  <AttributeEditorPage
+                    attributeToEdit={attributeToEditRecord}
+                    onSaved={() => {
+                      setAttributeToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                    onCancel={() => {
+                      setAttributeToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                  />
+                </div>
+              ) : activeTab === 'edit-category' ? (
+                <div className="h-screen bg-slate-50 p-6 overflow-y-auto">
+                  <CategoryEditorPage
+                    categoryToEdit={categoryToEditRecord}
+                    onSaved={() => {
+                      setCategoryToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                    onCancel={() => {
+                      setCategoryToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                  />
+                </div>
+              ) : activeTab === 'edit-module' ? (
+                <div className="h-screen bg-slate-50 p-6 overflow-y-auto">
+                  <ModuleEditorPage
+                    moduleToEdit={moduleToEditRecord}
+                    onSaved={() => {
+                      setModuleToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                    onCancel={() => {
+                      setModuleToEditRecord(null);
+                      setActiveTabState('rules');
+                    }}
+                  />
+                </div>
+              ) : (
+                <WorkspaceShell
+                  userSession={workspaceUser}
+                  onBackToHub={handleBackToHub}
+                  onSignOut={handleSignOutWorkspace}
+                  onOpenAddRulePage={() => {
+                    setRuleToEditRecord(null);
+                    setActiveTabState('add-rule');
+                  }}
+                  onOpenEditRulePage={(targetRule) => {
+                    setRuleToEditRecord(targetRule);
+                    setActiveTabState('add-rule');
+                  }}
+                  onOpenAddAttributePage={() => {
+                    setAttributeToEditRecord(null);
+                    setActiveTabState('edit-attribute');
+                  }}
+                  onOpenEditAttributePage={(targetAttr) => {
+                    setAttributeToEditRecord(targetAttr);
+                    setActiveTabState('edit-attribute');
+                  }}
+                  onOpenAddCategoryPage={() => {
+                    setCategoryToEditRecord(null);
+                    setActiveTabState('edit-category');
+                  }}
+                  onOpenEditCategoryPage={(targetCat) => {
+                    setCategoryToEditRecord(targetCat);
+                    setActiveTabState('edit-category');
+                  }}
+                  onOpenAddModulePage={() => {
+                    setModuleToEditRecord(null);
+                    setActiveTabState('edit-module');
+                  }}
+                  onOpenEditModulePage={(targetMod) => {
+                    setModuleToEditRecord(targetMod);
+                    setActiveTabState('edit-module');
+                  }}
+                />
+              )}
+            </>
+          )}
+        </>
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* 3. DEDICATED FULL-SCREEN SAAS CONSOLES (LabelMate / RecipeMate)*/}
       {/* ───────────────────────────────────────────────────────────── */}
-      {portalMode !== 'hub' && portalMode !== 'rules_matrix' && (
+      {portalMode !== 'hub' && portalMode !== 'workspace' && (
         <CorporateSaaSShell
           portalType={portalMode}
           activeTab={activeTab}
@@ -341,18 +392,52 @@ export function App() {
           onBackToHub={handleBackToHub}
           onNewProduct={handleNewProduct}
           onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
+          onOpenFeedbackModal={() => handleOpenFeedback(portalMode === 'labelmate' ? 'labelmate' : 'recipe_mate')}
+          onLaunchLabelMate={handleLaunchLabelMate}
+          onLaunchRecipeMate={handleLaunchRecipeMate}
+          onLaunchWorkspace={handleLaunchWorkspace}
         >
           <div key={activeTab}>
+            {activeTab === 'home' && portalMode === 'labelmate' && (
+              <LabelMateHomeView
+                onStartNewAudit={handleNewProduct}
+                onOpenScanner={() => setActiveTab('scan')}
+                onViewDossier={() => {
+                  setAuditSubTab('report');
+                  setActiveTab('dashboard');
+                }}
+                onViewHistory={() => {
+                  setAuditSubTab('database');
+                  setActiveTab('dashboard');
+                }}
+                onLoadSavedRecord={(rec) => {
+                  if (rec && rec.payload) {
+                    setAuditPayload(rec.payload);
+                  }
+                  setAuditSubTab('report');
+                  setActiveTab('dashboard');
+                }}
+                onLoadSample={(sampleType) => {
+                  const samplePayload = sampleType === 'compliant' ? COMPLIANT_MILK_POWDER_PAYLOAD : NON_COMPLIANT_BAR_PAYLOAD;
+                  setAuditPayload(samplePayload);
+                  setAuditSubTab('report');
+                  setActiveTab('dashboard');
+                }}
+              />
+            )}
+
             {activeTab === 'dashboard' && (
               <AuditDashboardContainer
                 payload={auditPayload}
                 onPayloadChange={setAuditPayload}
                 onNewProductClick={handleNewProduct}
+                onOpenFeedback={handleOpenFeedback}
+                initialSubTab={auditSubTab}
               />
             )}
 
             {activeTab === 'formulation' && (
-              <RecipeFormulatorTab />
+              <RecipeFormulatorTab onOpenFeedback={handleOpenFeedback} />
             )}
 
             {activeTab === 'icmr' && (
@@ -387,8 +472,16 @@ export function App() {
         </CorporateSaaSShell>
       )}
 
+      {/* Global Application Feedback Modal */}
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        onClose={() => setIsFeedbackOpen(false)}
+        appType={feedbackAppType}
+      />
+
       {/* Global API Key Configuration Modal */}
       <ApiKeyModal isOpen={isApiKeyModalOpen} onClose={() => setIsApiKeyModalOpen(false)} />
     </ErrorBoundary>
   );
 }
+

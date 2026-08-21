@@ -11,18 +11,22 @@
   color-scheme: light;
 }
 
-html, body, #root {
+html, body {
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100%;
   font-family: var(--font-sans);
   background-color: #FAFAFC !important;
   color: #09090B !important;
   letter-spacing: -0.015em;
   -webkit-font-smoothing: antialiased;
   touch-action: manipulation;
+}
+
+#root {
+  width: 100%;
+  min-height: 100%;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -102,17 +106,64 @@ html, body, #root {
   border-color: #E4E4E7 !important;
 }
 
-input, select, textarea {
+/* Modern Select Dropdowns & Inputs */
+select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 0.75rem center !important;
+  background-size: 0.95rem 0.95rem !important;
+  padding-left: 0.875rem !important;
+  padding-right: 2.25rem !important;
+  padding-top: 0.5rem !important;
+  padding-bottom: 0.5rem !important;
   background-color: #FFFFFF !important;
-  color: #09090B !important;
-  border-color: #D4D4D8 !important;
-  max-width: 100%;
+  color: #0F172A !important;
+  border: 1px solid #CBD5E1 !important;
+  border-radius: 0.75rem !important;
+  font-weight: 600 !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.25rem !important;
+  transition: all 0.2s ease-in-out !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04) !important;
+  cursor: pointer !important;
 }
 
-input:focus, select:focus, textarea:focus {
-  border-color: #18181B !important;
+select:hover {
+  border-color: #94A3B8 !important;
+  background-color: #F8FAFC !important;
+}
+
+select:focus {
+  border-color: #2563EB !important;
   outline: none !important;
-  box-shadow: 0 0 0 2px rgba(24, 24, 27, 0.06) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+  background-color: #FFFFFF !important;
+}
+
+select option {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+  padding: 0.625rem 0.875rem !important;
+  font-weight: 500 !important;
+}
+
+input, textarea {
+  background-color: #FFFFFF !important;
+  color: #09090B !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 0.75rem !important;
+  max-width: 100%;
+  transition: all 0.15s ease-in-out !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.02) !important;
+}
+
+input:focus, textarea:focus {
+  border-color: #3B82F6 !important;
+  outline: none !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
 }
 
 /* Modern Status Badges */

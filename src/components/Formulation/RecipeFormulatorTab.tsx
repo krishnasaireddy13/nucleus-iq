@@ -106,7 +106,13 @@ const BLANK_CUSTOM_RECIPE: RecipeState = {
 
 type FormulationSubTab = 'formulator' | 'additives' | 'cost_optimizer' | 'database';
 
-export const RecipeFormulatorTab: React.FC = () => {
+interface RecipeFormulatorTabProps {
+  onOpenFeedback?: (appType: 'labelmate' | 'recipe_mate') => void;
+}
+
+export const RecipeFormulatorTab: React.FC<RecipeFormulatorTabProps> = ({
+  onOpenFeedback,
+}) => {
   const [activeSubTab, setActiveSubTab] = useState<FormulationSubTab>('formulator');
   const [recipe, setRecipe] = useState<RecipeState>(BLANK_CUSTOM_RECIPE);
   const [selectedTemplateKey, setSelectedTemplateKey] = useState<string>('custom');
@@ -184,21 +190,56 @@ export const RecipeFormulatorTab: React.FC = () => {
             </p>
           </div>
 
-          {/* Preset Selector */}
-          <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
-            <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">Mode:</span>
-            <select
-              value={selectedTemplateKey}
-              onChange={(e) => handleTemplateChange(e.target.value)}
-              className="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-white text-[#0F172A] border border-slate-300 focus:outline-none focus:border-blue-600"
-            >
-              <option value="custom">✏️ Clean Custom Recipe (Add Manual Data)</option>
-              <option value="high_protein_shake">🍫 High Protein Shake (Dairy Preset)</option>
-              <option value="alphonso_mango_nectar">🥭 Alphonso Mango Nectar (Beverage Preset)</option>
-              <option value="whole_wheat_digestive_biscuit">🍪 Whole Grain Biscuit (Bakery Preset)</option>
-            </select>
+          {/* Preset Selector & Feedback Action */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {onOpenFeedback && (
+              <button
+                onClick={() => onOpenFeedback('recipe_mate')}
+                className="btn-modern-secondary text-xs border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 flex items-center gap-1.5 font-bold cursor-pointer"
+                title="Share feedback or suggest RDA & formulation improvements"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Give Feedback &amp; Improvements</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+              <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">Mode:</span>
+              <select
+                value={selectedTemplateKey}
+                onChange={(e) => handleTemplateChange(e.target.value)}
+                className="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-white text-[#0F172A] border border-slate-300 focus:outline-none focus:border-blue-600"
+              >
+                <option value="custom">✏️ Clean Custom Recipe (Add Manual Data)</option>
+                <option value="high_protein_shake">🍫 High Protein Shake (Dairy Preset)</option>
+                <option value="alphonso_mango_nectar">🥭 Alphonso Mango Nectar (Beverage Preset)</option>
+                <option value="whole_wheat_digestive_biscuit">🍪 Whole Grain Biscuit (Bakery Preset)</option>
+              </select>
+            </div>
           </div>
         </div>
+
+        {/* Recipe Continuous Improvement Callout */}
+        {onOpenFeedback && (
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-white border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="text-xs text-slate-700">
+                <span className="font-bold text-slate-900">Formulation Feedback &amp; Suggestions: </span>
+                Have feedback on ICMR RDA %, ingredient databases, or additive limits? Share your thoughts to help us continually develop RecipeMate.
+              </div>
+            </div>
+
+            <button
+              onClick={() => onOpenFeedback('recipe_mate')}
+              className="btn-modern-primary text-xs py-1.5 px-3.5 whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 border-emerald-600 font-bold flex-shrink-0 cursor-pointer"
+            >
+              <span>Give Feedback</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}

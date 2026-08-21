@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
   FileCheck2, ScanLine, PlusCircle, HelpCircle,
-  ArrowLeft, Cpu, Menu, X, FlaskConical, ExternalLink, Activity
+  ArrowLeft, Cpu, Menu, X, FlaskConical, ExternalLink, Activity,
+  Home as HomeIcon
 } from 'lucide-react';
 import { Logo } from '../Logo';
+import { Footer } from '../Footer';
 import { ActiveTabType } from '../Header';
 import { getStoredGeminiApiKey } from '../../lib/aiExplainer';
 
@@ -14,6 +16,10 @@ interface CorporateSaaSShellProps {
   onBackToHub: () => void;
   onNewProduct: () => void;
   onOpenApiKeyModal: () => void;
+  onOpenFeedbackModal?: () => void;
+  onLaunchLabelMate?: () => void;
+  onLaunchRecipeMate?: () => void;
+  onLaunchWorkspace?: () => void;
   children: React.ReactNode;
 }
 
@@ -24,23 +30,28 @@ export const CorporateSaaSShell: React.FC<CorporateSaaSShellProps> = ({
   onBackToHub,
   onNewProduct,
   onOpenApiKeyModal,
+  onOpenFeedbackModal,
+  onLaunchLabelMate,
+  onLaunchRecipeMate,
+  onLaunchWorkspace,
   children,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const hasApiKey = Boolean(getStoredGeminiApiKey());
 
-  // Clean navigation for LabelMate SaaS
+  // Clean navigation for LabelMate
   const labelMateNav = [
-    { id: 'dashboard' as ActiveTabType, label: 'Compliance Dossier', icon: FileCheck2 },
-    { id: 'form' as ActiveTabType, label: '159-Attr Form Editor', icon: PlusCircle },
-    { id: 'scan' as ActiveTabType, label: 'Vision Label OCR', icon: ScanLine },
-    { id: 'help' as ActiveTabType, label: 'Developer API Specs', icon: HelpCircle },
+    { id: 'home' as ActiveTabType, label: 'Home', icon: HomeIcon },
+    { id: 'dashboard' as ActiveTabType, label: 'Audit Dossier', icon: FileCheck2 },
+    { id: 'form' as ActiveTabType, label: 'Label Form', icon: PlusCircle },
+    { id: 'scan' as ActiveTabType, label: 'Label Scanner', icon: ScanLine },
+    { id: 'help' as ActiveTabType, label: 'API Specs', icon: HelpCircle },
   ];
 
-  // Clean navigation for RecipeMate R&D SaaS (Pure Formulation & ICMR Specs)
+  // Clean navigation for RecipeMate
   const recipeMateNav = [
-    { id: 'formulation' as ActiveTabType, label: 'Recipe BOM & 4-4-9 Balance', icon: FlaskConical },
-    { id: 'icmr' as ActiveTabType, label: 'ICMR & CODEX Specs', icon: HelpCircle },
+    { id: 'formulation' as ActiveTabType, label: 'Recipe Formulation', icon: FlaskConical },
+    { id: 'icmr' as ActiveTabType, label: 'ICMR Guidelines', icon: HelpCircle },
   ];
 
   const currentNav = portalType === 'labelmate' ? labelMateNav : recipeMateNav;
@@ -85,8 +96,8 @@ export const CorporateSaaSShell: React.FC<CorporateSaaSShellProps> = ({
 
           {/* App Title & Badge */}
           <div className="flex items-center gap-2">
-            <span className="font-extrabold text-xs sm:text-base text-[#09090B] tracking-tight truncate max-w-[140px] sm:max-w-none">
-              {isLabelMate ? 'LabelMate Enterprise' : 'RecipeMate R&D Engine'}
+            <span className="font-extrabold text-xs sm:text-base text-[#09090B] tracking-tight truncate max-w-[140px] sm:max-w-none font-outfit">
+              {isLabelMate ? 'LabelMate' : 'RecipeMate'}
             </span>
             <span
               className={`pill-badge text-[9px] sm:text-[10px] hidden xs:inline-flex ${
@@ -100,13 +111,16 @@ export const CorporateSaaSShell: React.FC<CorporateSaaSShellProps> = ({
 
         {/* Top Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
-          <button
-            onClick={onOpenApiKeyModal}
-            className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium bg-[#F4F4F5] text-[#3F3F46] border border-[#E4E4E7] hover:bg-[#E4E4E7] transition cursor-pointer"
-          >
-            <Cpu className="w-3.5 h-3.5 text-blue-600" />
-            <span>{hasApiKey ? 'LOCAL LLM ACTIVE' : 'STATUTORY ENGINE'}</span>
-          </button>
+          {onOpenFeedbackModal && (
+            <button
+              onClick={onOpenFeedbackModal}
+              className="btn-modern-secondary text-xs py-1.5 px-2.5 sm:px-3 flex items-center gap-1.5 cursor-pointer"
+              title="Share Feedback"
+            >
+              <span className="text-amber-500">⭐️</span>
+              <span className="hidden sm:inline">Feedback</span>
+            </button>
+          )}
 
           {isLabelMate ? (
             <button
@@ -236,6 +250,14 @@ export const CorporateSaaSShell: React.FC<CorporateSaaSShellProps> = ({
         <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 overflow-y-auto h-full bg-[#FAFAFC]">
           <div className="max-w-7xl mx-auto space-y-6">
             {children}
+
+            {/* Embedded Corporate SaaS Responsive Footer */}
+            <Footer
+              onLaunchLabelMate={onLaunchLabelMate}
+              onLaunchRecipeMate={onLaunchRecipeMate}
+              onLaunchWorkspace={onLaunchWorkspace}
+              onOpenFeedback={onOpenFeedbackModal ? () => onOpenFeedbackModal() : undefined}
+            />
           </div>
         </main>
       </div>

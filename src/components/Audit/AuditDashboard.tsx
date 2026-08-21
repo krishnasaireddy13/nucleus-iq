@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { FSSAILabelAuditPayload, AuditReportResponse } from '../../types/fssaiAudit';
+import { createBlankPayload } from './MultiTabForm';
 import {
   COMPLIANT_MILK_POWDER_PAYLOAD,
   NON_COMPLIANT_BAR_PAYLOAD,
@@ -30,6 +31,8 @@ interface AuditDashboardContainerProps {
   payload?: FSSAILabelAuditPayload;
   onPayloadChange?: (payload: FSSAILabelAuditPayload) => void;
   onNewProductClick?: () => void;
+  onOpenFeedback?: (appType: 'labelmate' | 'recipe_mate') => void;
+  initialSubTab?: SubTab;
 }
 
 type SubTab = 'report' | 'label' | 'heatmap' | 'testsuite' | 'database';
@@ -46,11 +49,19 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
   payload: propPayload,
   onPayloadChange,
   onNewProductClick,
+  onOpenFeedback,
+  initialSubTab = 'report',
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<SubTab>('report');
+  const [activeSubTab, setActiveSubTab] = useState<SubTab>(initialSubTab);
   const [currentPayload, setCurrentPayload] = useState<FSSAILabelAuditPayload>(
-    () => propPayload || COMPLIANT_MILK_POWDER_PAYLOAD
+    () => propPayload || createBlankPayload()
   );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
   const [report, setReport] = useState<AuditReportResponse | null>(null);
   const [engineSource, setEngineSource] = useState<string>('Local FSSAI Statutory Engine');
   const [backendStatus, setBackendStatus] = useState<BackendStatus>({ isOnline: false, engineName: 'Checking...' });
@@ -59,6 +70,13 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
   const [savedRecords, setSavedRecords] = useState<SavedAuditRecord[]>(() => getSavedAuditRecords());
 
   const executeAudit = async (targetPayload: FSSAILabelAuditPayload) => {
+    // If payload is empty / blank, do not trigger audit engine or generate dummy error report
+    if (!targetPayload.product_metadata?.product_name && (!targetPayload.ingredients_panel?.ingredient_list || targetPayload.ingredients_panel.ingredient_list.length === 0)) {
+      setReport(null);
+      setIsAuditing(false);
+      return;
+    }
+
     setIsAuditing(true);
     const health = await checkBackendHealth();
     setBackendStatus(health);
@@ -97,7 +115,11 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
   useEffect(() => {
     if (propPayload) {
       setCurrentPayload(propPayload);
-      executeAudit(propPayload);
+      if (propPayload.product_metadata?.product_name || (propPayload.ingredients_panel?.ingredient_list && propPayload.ingredients_panel.ingredient_list.length > 0)) {
+        executeAudit(propPayload);
+      } else {
+        setReport(null);
+      }
     }
   }, [propPayload]);
 
@@ -166,39 +188,15 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
           </div>
         </div>
 
-        {/* Quick Sample Benchmark Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-[#71717A] font-semibold mr-1 hidden sm:inline">Benchmark:</span>
-
-          <button
-            onClick={() => handleSelectSample(COMPLIANT_MILK_POWDER_PAYLOAD)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-              isCompliantActive
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold shadow-xs'
-                : 'bg-white text-[#52525B] border-[#E4E4E7] hover:bg-[#F4F4F5]'
-            }`}
-          >
-            ✓ Whole Milk Powder (Pass)
-          </button>
-
-          <button
-            onClick={() => handleSelectSample(NON_COMPLIANT_BAR_PAYLOAD)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-              isDefectiveActive
-                ? 'bg-rose-50 text-rose-800 border-rose-300 font-bold shadow-xs'
-                : 'bg-white text-[#52525B] border-[#E4E4E7] hover:bg-[#F4F4F5]'
-            }`}
-          >
-            ✗ Energy Bar (Defect Audit)
-          </button>
-
+        {/* Audit Actions */}
+        <div className="flex items-center gap-2">
           {onNewProductClick && (
             <button
               onClick={onNewProductClick}
-              className="btn-modern-primary text-xs py-1.5 px-3.5 ml-2 cursor-pointer"
+              className="btn-modern-primary text-xs py-2 px-4 flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>New Audit</span>
+              <span>Start New Audit</span>
             </button>
           )}
         </div>
@@ -234,16 +232,40 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
         <div className="modern-card p-16 text-center bg-white space-y-3">
           <NucleusLoader label="Evaluating FSSAI Label Payload..." size="lg" />
           <p className="text-xs text-[#71717A]">
-            Running deterministic statutory rules and synthesizing LLM remediation plan.
+            Running deterministic statutory rules and synthesizing remediation plan.
           </p>
         </div>
-      ) : activeSubTab === 'report' && report ? (
+      ) : activeSubTab === 'report' && report && (currentPayload.product_metadata?.product_name || violations.length > 0) ? (
         <AuditReportView
           report={report}
           payload={currentPayload}
           engineSource={engineSource}
           onGoToLabel={() => setActiveSubTab('label')}
+          onOpenFeedback={onOpenFeedback}
         />
+      ) : activeSubTab === 'report' ? (
+        <div className="modern-card p-16 text-center bg-white space-y-4 border border-slate-200 rounded-3xl shadow-xs">
+          <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+            <FileCheck2 className="w-7 h-7" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h3 className="text-base font-bold text-slate-900 font-outfit">
+              No Product Audited Yet
+            </h3>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Start by entering product packaging information in the Label Form or scan packaging artwork using Vision OCR.
+            </p>
+          </div>
+          {onNewProductClick && (
+            <button
+              onClick={onNewProductClick}
+              className="btn-modern-primary text-xs py-2 px-5 inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Fill Label Form</span>
+            </button>
+          )}
+        </div>
       ) : activeSubTab === 'label' ? (
         <div className="space-y-4">
           <div className="modern-card p-4 bg-white flex items-center justify-between">
