@@ -55,8 +55,9 @@ export const WhitelistManagerView: React.FC<WhitelistManagerViewProps> = ({
       role: newRole,
       addedBy: currentUserEmail || 'Admin',
       addedAt: new Date().toISOString(),
-      notes: newNotes.trim() || undefined,
+      notes: newNotes.trim() || '',
     };
+
 
     // Update local state immediately
     setLocalUsers((prev) => {
