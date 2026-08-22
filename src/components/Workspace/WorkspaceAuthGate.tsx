@@ -17,23 +17,6 @@ interface WorkspaceAuthGateProps {
   onBackToHub: () => void;
 }
 
-// Decode standard Google JWT Token payload
-function parseJwt(token: string) {
-  try {
-    const base64Url = token.split('.')[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    return JSON.parse(jsonPayload);
-  } catch (e) {
-    return null;
-  }
-}
-
 export const WorkspaceAuthGate: React.FC<WorkspaceAuthGateProps> = ({
   onAuthenticated,
   onBackToHub,
@@ -48,7 +31,7 @@ export const WorkspaceAuthGate: React.FC<WorkspaceAuthGateProps> = ({
     const result = await signInWithGooglePopup();
 
     if (result.success && result.email) {
-      const authCheck = isEmailAuthorized(result.email);
+      const authCheck = await isEmailAuthorized(result.email);
       if (authCheck.authorized) {
         const session = {
           email: result.email,
@@ -60,16 +43,17 @@ export const WorkspaceAuthGate: React.FC<WorkspaceAuthGateProps> = ({
         onAuthenticated(session);
       } else {
         setErrorMessage(
-          `Access Denied: The Google account "${result.email}" is not registered in the Workspace authorization database. Only whitelisted team accounts can access this console.`
+          `Access Denied: The Google account "${result.email}" is not authorized on the workspace database whitelist.`
         );
       }
     } else {
-      if (result.error && result.error !== 'Sign-in canceled by user.') {
+      if (result.error && !result.error.includes('closed by user') && !result.error.includes('canceled by user')) {
         setErrorMessage(result.error);
       }
     }
     setIsLoading(false);
   };
+
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between font-sans">

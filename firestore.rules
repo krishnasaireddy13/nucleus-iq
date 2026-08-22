@@ -1,28 +1,25 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Security Helper Functions
+
+    // ─── Security Helper Functions ────────────────────────────────
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // 1. User Profiles: Accessible only by the owner
+    // ─── 1. User Profiles ─────────────────────────────────────────
     match /users/{userId} {
       allow read, write: if isOwner(userId);
     }
 
-    // 2. Immutable Statutory Audit Records:
-    // - Authenticated users can create audits bound to their userId.
-    // - Score and overall verdict must match statutory schema.
-    // - Audits are strictly immutable once created (no update/delete allowed).
+    // ─── 2. Audit Records (immutable once created) ────────────────
     match /audits/{auditId} {
       allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
-      allow create: if isAuthenticated() 
+      allow create: if isAuthenticated()
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.compliance_score_percentage is number
         && request.resource.data.overall_verdict in ['PASS', 'NON_COMPLIANT', 'REJECTED']
@@ -30,21 +27,117 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 3. System Configuration & Master Rules Bundle:
-    // Read-only for authenticated users, write-locked for security.
+    // ─── 3. System Config (read-only for authenticated) ──────────
     match /system_config/master_rules_bundle {
       allow read: if isAuthenticated();
       allow write: if false;
     }
 
-    // 4. Test Benchmark Summaries: Authenticated developer/admin only
+    // ─── 4. Test Benchmark Runs ───────────────────────────────────
     match /test_runs/{runId} {
       allow read, write: if isAuthenticated();
     }
 
-    // 5. Default Deny All Other Paths
+    // ─── 5. Products ──────────────────────────────────────────────
+    match /products/{productId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 6. Compliance Reports ────────────────────────────────────
+    match /compliance_reports/{reportId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 7. Custom Regulatory Rules ───────────────────────────────
+    match /rules/{ruleCode} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 8. Feedback Submissions ──────────────────────────────────
+    match /feedbacks/{feedbackId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 9. Workspace — Authorized Users Whitelist ───────────────
+    //   Any authenticated user can READ (needed during login check).
+    //   Only authenticated users can WRITE (admin adds/removes team members).
+    match /workspace_authorized_users/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 10. Workspace — Projects ─────────────────────────────────
+    match /workspace_projects/{projectId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 11. Workspace — Tasks ────────────────────────────────────
+    match /workspace_tasks/{taskId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 12. Workspace — Comments & Team Messages ────────────────
+    match /workspace_comments/{commentId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 13. Workspace — Sticky Notes ────────────────────────────
+    match /workspace_stickynotes/{noteId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 14. Workspace — Todos ────────────────────────────────────
+    match /workspace_todos/{todoId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 15. Workspace — Channels ─────────────────────────────────
+    match /workspace_channels/{channelId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 16. Label Audits Database History ───────────────────────
+    match /saved_audits/{auditId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 17. Recipe Formulations Database History ─────────────────
+    match /saved_recipes/{recipeId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 18. Dynamic Regulatory Rules & Taxonomy Collections ─────
+    match /dynamic_rules/{ruleId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_attributes/{attrId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_categories/{catId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_modules/{moduleId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_standards/{stdId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_additives/{addId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /taxonomy_contaminants/{contamId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ─── 19. Default: Deny All Other Paths ───────────────────────
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
+

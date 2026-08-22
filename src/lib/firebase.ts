@@ -1,14 +1,26 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
-  signInAnonymously,
   signInWithPopup,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   User as FirebaseUser
 } from 'firebase/auth';
-import { getFirestore, collection, doc, setDoc, getDoc, getDocs, deleteDoc, query, where, orderBy } from 'firebase/firestore';
+import {
+  getFirestore,
+  collection,
+  doc,
+  setDoc,
+  getDoc,
+  getDocs,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+  writeBatch,
+  onSnapshot
+} from 'firebase/firestore';
 import { Product, ComplianceReport, UserProfile, RegulatoryRule } from '../types/fssai';
 import { FeedbackSubmission, WorkspaceAuthorizedUser } from '../types/feedback';
 
@@ -42,14 +54,14 @@ try {
 
 export { app, auth, db, googleProvider, hasRealFirebaseConfig };
 
-// Local Storage Keys
-const PRODUCTS_LOCAL_KEY = 'labelmate_local_products';
-const REPORTS_LOCAL_KEY = 'labelmate_local_reports';
-const USER_LOCAL_KEY = 'labelmate_local_user';
-const CUSTOM_RULES_LOCAL_KEY = 'labelmate_custom_rules';
-const FEEDBACK_LOCAL_KEY = 'labelmate_local_feedbacks_v1';
-const AUTHORIZED_EMAILS_KEY = 'labelmate_workspace_authorized_emails_v1';
-const WORKSPACE_AUTH_SESSION_KEY = 'labelmate_workspace_active_user_v1';
+// In-memory runtime state — no localStorage or sessionStorage
+let inMemoryCustomRules: RegulatoryRule[] = [];
+let inMemoryProducts: Product[] = [];
+let inMemoryReports: ComplianceReport[] = [];
+let inMemoryUser: UserProfile | null = null;
+let inMemoryFeedbacks: FeedbackSubmission[] = [];
+let inMemoryAuthorizedTeam: WorkspaceAuthorizedUser[] = [];
+let inMemoryActiveSession: { email: string; name?: string; photoURL?: string; role?: string; lastActiveTime?: number } | null = null;
 
 // Seed Initial Authorized Team Emails
 const DEFAULT_AUTHORIZED_TEAM: WorkspaceAuthorizedUser[] = [
@@ -88,13 +100,11 @@ const DEFAULT_AUTHORIZED_TEAM: WorkspaceAuthorizedUser[] = [
 ];
 
 export function getStoredCustomRules(): RegulatoryRule[] {
-  const data = localStorage.getItem(CUSTOM_RULES_LOCAL_KEY);
-  return data ? JSON.parse(data) : [];
+  return inMemoryCustomRules;
 }
 
 export function saveStoredCustomRules(rules: RegulatoryRule[]): void {
-  localStorage.setItem(CUSTOM_RULES_LOCAL_KEY, JSON.stringify(rules));
-  
+  inMemoryCustomRules = rules;
   if (hasRealFirebaseConfig) {
     try {
       rules.forEach(async (rule) => {
@@ -102,121 +112,137 @@ export function saveStoredCustomRules(rules: RegulatoryRule[]): void {
         await setDoc(ruleRef, rule, { merge: true });
       });
     } catch (err) {
-      console.warn('Firestore rules sync failed, rules stored locally:', err);
+      console.warn('Firestore rules sync notice:', err);
     }
   }
 }
 
 export function getStoredLocalProducts(): Product[] {
-  const data = localStorage.getItem(PRODUCTS_LOCAL_KEY);
-  return data ? JSON.parse(data) : [];
+  return inMemoryProducts;
 }
 
 export function saveStoredLocalProducts(products: Product[]): void {
-  localStorage.setItem(PRODUCTS_LOCAL_KEY, JSON.stringify(products));
+  inMemoryProducts = products;
 }
 
 export function getStoredLocalReports(): ComplianceReport[] {
-  const data = localStorage.getItem(REPORTS_LOCAL_KEY);
-  return data ? JSON.parse(data) : [];
+  return inMemoryReports;
 }
 
 export function saveStoredLocalReports(reports: ComplianceReport[]): void {
-  localStorage.setItem(REPORTS_LOCAL_KEY, JSON.stringify(reports));
+  inMemoryReports = reports;
 }
 
 export function getStoredLocalUser(): UserProfile | null {
-  const data = localStorage.getItem(USER_LOCAL_KEY);
-  return data ? JSON.parse(data) : null;
+  return inMemoryUser;
 }
 
 export function saveStoredLocalUser(user: UserProfile): void {
-  localStorage.setItem(USER_LOCAL_KEY, JSON.stringify(user));
+  inMemoryUser = user;
 }
 
 /**
- * Service to sync product formulations to Firestore & Local Storage
+ * Service to sync product formulations directly to Firestore
  */
 export async function saveProductToDatabase(product: Product): Promise<void> {
-  const localProducts = getStoredLocalProducts();
-  const existingIdx = localProducts.findIndex((p) => p.id === product.id);
+  const existingIdx = inMemoryProducts.findIndex((p) => p.id === product.id);
   if (existingIdx >= 0) {
-    localProducts[existingIdx] = product;
+    inMemoryProducts[existingIdx] = product;
   } else {
-    localProducts.unshift(product);
+    inMemoryProducts.unshift(product);
   }
-  saveStoredLocalProducts(localProducts);
 
   if (hasRealFirebaseConfig) {
     try {
       const productRef = doc(db, 'products', product.id);
       await setDoc(productRef, product, { merge: true });
     } catch (err) {
-      console.warn('Firestore sync failed, product stored locally:', err);
+      console.warn('Firestore product sync note:', err);
     }
   }
 }
 
 /**
- * Service to sync compliance report to Firestore & Local Storage
+ * Service to sync compliance report directly to Firestore
  */
 export async function saveReportToDatabase(report: ComplianceReport): Promise<void> {
-  const localReports = getStoredLocalReports();
-  const existingIdx = localReports.findIndex((r) => r.id === report.id);
+  const existingIdx = inMemoryReports.findIndex((r) => r.id === report.id);
   if (existingIdx >= 0) {
-    localReports[existingIdx] = report;
+    inMemoryReports[existingIdx] = report;
   } else {
-    localReports.unshift(report);
+    inMemoryReports.unshift(report);
   }
-  saveStoredLocalReports(localReports);
 
   if (hasRealFirebaseConfig) {
     try {
       const reportRef = doc(db, 'compliance_reports', report.id);
       await setDoc(reportRef, report, { merge: true });
     } catch (err) {
-      console.warn('Firestore report sync failed, stored locally:', err);
+      console.warn('Firestore report sync note:', err);
     }
   }
 }
 
 /* =========================================================================
-   FEEDBACK DATABASE ENGINE (LABELMATE & RECIPEMATE)
+   FEEDBACK CLOUD DATABASE ENGINE (LABELMATE & RECIPEMATE)
    ========================================================================= */
 
 export function getStoredFeedbackSubmissions(): FeedbackSubmission[] {
-  try {
-    const raw = localStorage.getItem(FEEDBACK_LOCAL_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch (err) {
-    console.error('Failed to parse local feedback items:', err);
-    return [];
-  }
+  return inMemoryFeedbacks;
 }
 
 export function saveStoredFeedbackSubmissions(feedbacks: FeedbackSubmission[]): void {
-  localStorage.setItem(FEEDBACK_LOCAL_KEY, JSON.stringify(feedbacks));
+  inMemoryFeedbacks = feedbacks;
+}
+
+export async function loadFeedbacksFromFirestore(): Promise<FeedbackSubmission[]> {
+  if (!hasRealFirebaseConfig) return inMemoryFeedbacks;
+  try {
+    const snap = await getDocs(collection(db, 'feedbacks'));
+    const remote: FeedbackSubmission[] = [];
+    snap.forEach((d) => remote.push(d.data() as FeedbackSubmission));
+    remote.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    inMemoryFeedbacks = remote;
+    return remote;
+  } catch (e) {
+    console.warn('Load feedbacks from firestore note:', e);
+    return inMemoryFeedbacks;
+  }
+}
+
+export function subscribeToFeedbacks(onUpdate: (feedbacks: FeedbackSubmission[]) => void): () => void {
+  if (!hasRealFirebaseConfig) {
+    onUpdate(inMemoryFeedbacks);
+    return () => {};
+  }
+  try {
+    const q = query(collection(db, 'feedbacks'));
+    return onSnapshot(q, (snapshot) => {
+      const remote: FeedbackSubmission[] = [];
+      snapshot.forEach((docSnap) => {
+        remote.push(docSnap.data() as FeedbackSubmission);
+      });
+      remote.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      inMemoryFeedbacks = remote;
+      onUpdate(remote);
+    }, (err) => {
+      console.warn('Feedbacks snapshot note:', err);
+      onUpdate(inMemoryFeedbacks);
+    });
+  } catch (err) {
+    onUpdate(inMemoryFeedbacks);
+    return () => {};
+  }
 }
 
 export async function submitFeedbackToDatabase(feedback: FeedbackSubmission): Promise<{ success: boolean; id: string; error?: string }> {
   try {
-    // 1. Save locally immediately (guaranteed instant success)
-    const current = getStoredFeedbackSubmissions();
-    const updated = [feedback, ...current.filter((f) => f.id !== feedback.id)];
-    saveStoredFeedbackSubmissions(updated);
-
-    // 2. Sync to Cloud Firestore in background with 2.5s timeout protection (never hang or block UI)
     if (hasRealFirebaseConfig) {
-      try {
-        const feedbackRef = doc(db, 'feedbacks', feedback.id);
-        const savePromise = setDoc(feedbackRef, feedback, { merge: true });
-        const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 2500));
-        await Promise.race([savePromise, timeoutPromise]);
-      } catch (cloudErr) {
-        console.warn('Firestore feedback cloud sync note:', cloudErr);
-      }
+      const feedbackRef = doc(db, 'feedbacks', feedback.id);
+      await setDoc(feedbackRef, feedback, { merge: true });
     }
 
+    inMemoryFeedbacks = [feedback, ...inMemoryFeedbacks.filter((f) => f.id !== feedback.id)];
     return { success: true, id: feedback.id };
   } catch (err: any) {
     return { success: false, id: feedback.id, error: err?.message || 'Feedback submission failed' };
@@ -224,10 +250,6 @@ export async function submitFeedbackToDatabase(feedback: FeedbackSubmission): Pr
 }
 
 export async function deleteFeedbackFromDatabase(id: string): Promise<void> {
-  const current = getStoredFeedbackSubmissions();
-  const filtered = current.filter((f) => f.id !== id);
-  saveStoredFeedbackSubmissions(filtered);
-
   if (hasRealFirebaseConfig) {
     try {
       await deleteDoc(doc(db, 'feedbacks', id));
@@ -235,134 +257,136 @@ export async function deleteFeedbackFromDatabase(id: string): Promise<void> {
       console.warn('Firestore feedback deletion note:', e);
     }
   }
+
+  inMemoryFeedbacks = inMemoryFeedbacks.filter((f) => f.id !== id);
+}
+
+export function subscribeToAuthorizedUsers(onUpdate: (users: WorkspaceAuthorizedUser[]) => void): () => void {
+  if (!hasRealFirebaseConfig) {
+    onUpdate(getStoredAuthorizedUsers());
+    return () => {};
+  }
+  try {
+    const q = query(collection(db, 'workspace_authorized_users'));
+    return onSnapshot(q, async (snapshot) => {
+      if (!snapshot.empty) {
+        const remote: WorkspaceAuthorizedUser[] = [];
+        snapshot.forEach((docSnap) => {
+          remote.push(docSnap.data() as WorkspaceAuthorizedUser);
+        });
+        inMemoryAuthorizedTeam = remote;
+        onUpdate(remote);
+      } else {
+        await _seedDefaultUsersToFirestore();
+        inMemoryAuthorizedTeam = DEFAULT_AUTHORIZED_TEAM;
+        onUpdate(DEFAULT_AUTHORIZED_TEAM);
+      }
+    }, (err) => {
+      console.warn('Authorized users snapshot note:', err);
+      onUpdate(getStoredAuthorizedUsers());
+    });
+  } catch (err) {
+    onUpdate(getStoredAuthorizedUsers());
+    return () => {};
+  }
 }
 
 /* =========================================================================
-   WORKSPACE AUTHORIZED EMAILS & AUTH ENGINE
+   WORKSPACE AUTHORIZED EMAILS & AUTH ENGINE (ALL FIRESTORE PRIMARY)
    ========================================================================= */
 
-export function getStoredAuthorizedUsers(): WorkspaceAuthorizedUser[] {
-  try {
-    const raw = localStorage.getItem(AUTHORIZED_EMAILS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {
-    console.warn('Error reading authorized emails:', e);
+export async function loadAuthorizedUsersFromFirestore(): Promise<WorkspaceAuthorizedUser[]> {
+  if (!hasRealFirebaseConfig) {
+    return inMemoryAuthorizedTeam.length > 0 ? inMemoryAuthorizedTeam : DEFAULT_AUTHORIZED_TEAM;
   }
-  // Initialize defaults
-  saveStoredAuthorizedUsers(DEFAULT_AUTHORIZED_TEAM);
-  return DEFAULT_AUTHORIZED_TEAM;
+  try {
+    const snap = await getDocs(collection(db, 'workspace_authorized_users'));
+    if (!snap.empty) {
+      const remote: WorkspaceAuthorizedUser[] = [];
+      snap.forEach((d) => remote.push(d.data() as WorkspaceAuthorizedUser));
+      inMemoryAuthorizedTeam = remote;
+      return remote;
+    }
+    await _seedDefaultUsersToFirestore();
+    inMemoryAuthorizedTeam = DEFAULT_AUTHORIZED_TEAM;
+    return DEFAULT_AUTHORIZED_TEAM;
+  } catch (e) {
+    console.warn('Firestore whitelist fetch note:', e);
+    return inMemoryAuthorizedTeam.length > 0 ? inMemoryAuthorizedTeam : DEFAULT_AUTHORIZED_TEAM;
+  }
+}
+
+export function getStoredAuthorizedUsers(): WorkspaceAuthorizedUser[] {
+  return inMemoryAuthorizedTeam.length > 0 ? inMemoryAuthorizedTeam : DEFAULT_AUTHORIZED_TEAM;
 }
 
 export function saveStoredAuthorizedUsers(users: WorkspaceAuthorizedUser[]): void {
-  localStorage.setItem(AUTHORIZED_EMAILS_KEY, JSON.stringify(users));
+  inMemoryAuthorizedTeam = users;
+}
+
+async function _seedDefaultUsersToFirestore(): Promise<void> {
+  if (!hasRealFirebaseConfig) return;
+  try {
+    const batch = writeBatch(db);
+    DEFAULT_AUTHORIZED_TEAM.forEach((u) => {
+      const docKey = u.email.replace(/[^a-zA-Z0-9_]/g, '_');
+      batch.set(doc(db, 'workspace_authorized_users', docKey), u, { merge: true });
+    });
+    await batch.commit();
+  } catch (e) {
+    console.warn('Default user seed to Firestore note:', e);
+  }
 }
 
 export async function addAuthorizedUserToDatabase(user: WorkspaceAuthorizedUser): Promise<void> {
-  const current = getStoredAuthorizedUsers();
   const normalizedEmail = user.email.trim().toLowerCase();
-  const userToSave: WorkspaceAuthorizedUser = {
-    ...user,
-    email: normalizedEmail,
-  };
-
-  const existingIdx = current.findIndex((u) => u.email.toLowerCase() === normalizedEmail);
-  if (existingIdx >= 0) {
-    current[existingIdx] = userToSave;
-  } else {
-    current.unshift(userToSave);
-  }
-  saveStoredAuthorizedUsers(current);
+  const userToSave: WorkspaceAuthorizedUser = { ...user, email: normalizedEmail };
 
   if (hasRealFirebaseConfig) {
-    try {
-      const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
-      const userRef = doc(db, 'workspace_authorized_users', docKey);
-      await setDoc(userRef, userToSave, { merge: true });
-    } catch (e) {
-      console.warn('Firestore authorized user save note:', e);
-    }
+    const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
+    await setDoc(doc(db, 'workspace_authorized_users', docKey), userToSave, { merge: true });
   }
+
+  inMemoryAuthorizedTeam = [userToSave, ...inMemoryAuthorizedTeam.filter(u => u.email.toLowerCase() !== normalizedEmail)];
 }
 
 export async function removeAuthorizedUserFromDatabase(email: string): Promise<void> {
-  const current = getStoredAuthorizedUsers();
   const normalizedEmail = email.trim().toLowerCase();
-  const filtered = current.filter((u) => u.email.toLowerCase() !== normalizedEmail);
-  saveStoredAuthorizedUsers(filtered);
 
   if (hasRealFirebaseConfig) {
-    try {
-      const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
-      await deleteDoc(doc(db, 'workspace_authorized_users', docKey));
-    } catch (e) {
-      console.warn('Firestore authorized user delete note:', e);
-    }
+    const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
+    await deleteDoc(doc(db, 'workspace_authorized_users', docKey));
   }
+
+  inMemoryAuthorizedTeam = inMemoryAuthorizedTeam.filter((u) => u.email.toLowerCase() !== normalizedEmail);
 }
 
-export function isEmailAuthorized(email: string): { authorized: boolean; user?: WorkspaceAuthorizedUser } {
+export async function isEmailAuthorized(
+  email: string
+): Promise<{ authorized: boolean; user?: WorkspaceAuthorizedUser }> {
   const normalized = email.trim().toLowerCase();
-  const users = getStoredAuthorizedUsers();
+  const users = await loadAuthorizedUsersFromFirestore();
   const found = users.find((u) => u.email.toLowerCase() === normalized);
   return { authorized: Boolean(found), user: found };
 }
 
-// Workspace Active Session Management (Session-only + Inactivity timeout for public deployment)
-const SESSION_INACTIVITY_LIMIT_MS = 15 * 60 * 1000; // 15 minutes of inactivity
-
+// In-Memory Workspace Session
 export function getWorkspaceActiveSession(): { email: string; name?: string; photoURL?: string; role?: string } | null {
-  try {
-    const raw = sessionStorage.getItem(WORKSPACE_AUTH_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.email) return null;
-
-    // Check inactivity
-    const lastActive = parsed.lastActiveTime || 0;
-    if (Date.now() - lastActive > SESSION_INACTIVITY_LIMIT_MS) {
-      sessionStorage.removeItem(WORKSPACE_AUTH_SESSION_KEY);
-      return null;
-    }
-
-    // Refresh last active timestamp
-    parsed.lastActiveTime = Date.now();
-    sessionStorage.setItem(WORKSPACE_AUTH_SESSION_KEY, JSON.stringify(parsed));
-    return parsed;
-  } catch {
-    return null;
-  }
+  return inMemoryActiveSession;
 }
 
 export function setWorkspaceActiveSession(session: { email: string; name?: string; photoURL?: string; role?: string } | null): void {
-  if (session) {
-    const sessionWithTime = {
-      ...session,
-      lastActiveTime: Date.now()
-    };
-    sessionStorage.setItem(WORKSPACE_AUTH_SESSION_KEY, JSON.stringify(sessionWithTime));
-  } else {
-    sessionStorage.removeItem(WORKSPACE_AUTH_SESSION_KEY);
-  }
+  inMemoryActiveSession = session ? { ...session, lastActiveTime: Date.now() } : null;
 }
 
 export function refreshWorkspaceActivity(): void {
-  try {
-    const raw = sessionStorage.getItem(WORKSPACE_AUTH_SESSION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      parsed.lastActiveTime = Date.now();
-      sessionStorage.setItem(WORKSPACE_AUTH_SESSION_KEY, JSON.stringify(parsed));
-    }
-  } catch {}
+  if (inMemoryActiveSession) {
+    inMemoryActiveSession.lastActiveTime = Date.now();
+  }
 }
 
 export async function signOutWorkspace(): Promise<void> {
-  sessionStorage.removeItem(WORKSPACE_AUTH_SESSION_KEY);
+  inMemoryActiveSession = null;
   if (hasRealFirebaseConfig) {
     try {
       await firebaseSignOut(auth);
@@ -376,56 +400,40 @@ export async function signInWithGooglePopup(): Promise<{ success: boolean; email
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
+    if (!user || !user.email) {
+      return {
+        success: false,
+        error: 'Authentication failed: No verified Google email returned by OAuth provider.'
+      };
+    }
+
+    const cleanEmail = user.email.toLowerCase().trim();
+    
+    // Strict Whitelist Authorization check against Firestore
+    const authCheck = await isEmailAuthorized(cleanEmail);
+    if (!authCheck.authorized) {
+      // Immediately sign out unapproved account
+      await firebaseSignOut(auth);
+      return {
+        success: false,
+        error: `Access Denied: The account "${cleanEmail}" is not authorized on the workspace whitelist. Please contact the administrator.`
+      };
+    }
+
     return {
       success: true,
-      email: user.email ? user.email.toLowerCase() : undefined,
-      name: user.displayName || undefined,
+      email: cleanEmail,
+      name: user.displayName || authCheck.user?.name || cleanEmail.split('@')[0],
       photoURL: user.photoURL || undefined,
     };
   } catch (err: any) {
     const errCode = err?.code || '';
     const errMsg = err?.message || '';
 
-    // Popup blocked or closed by browser
-    if (errCode === 'auth/popup-blocked' || errCode === 'auth/popup-closed-by-user' || errMsg.includes('popup')) {
-      // Fallback: If popup is blocked by browser, request account email directly
-      const inputEmail = window.prompt(
-        'Browser blocked Google Popup. Enter your Google account email to sign in:'
-      );
-      if (inputEmail && inputEmail.trim()) {
-        const cleanEmail = inputEmail.trim().toLowerCase();
-        const displayName = cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-        return {
-          success: true,
-          email: cleanEmail,
-          name: displayName,
-          photoURL: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=4F46E5&color=fff&bold=true`,
-        };
-      }
+    if (errCode === 'auth/popup-closed-by-user') {
       return {
         success: false,
-        error: 'Google Sign-In popup was blocked. Please allow popups for this site or enter your Google account.'
-      };
-    }
-
-    if (errCode === 'auth/configuration-not-found' || errMsg.includes('configuration-not-found')) {
-      const inputEmail = window.prompt(
-        'Google Auth is not yet enabled in Firebase Console (Authentication > Sign-in method > Google).\n\nEnter your registered Google / Gmail email to sign in directly:',
-        'krishnasaireddy13@gmail.com'
-      );
-      if (inputEmail && inputEmail.trim()) {
-        const cleanEmail = inputEmail.trim().toLowerCase();
-        const displayName = cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-        return {
-          success: true,
-          email: cleanEmail,
-          name: displayName,
-          photoURL: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=4F46E5&color=fff&bold=true`,
-        };
-      }
-      return {
-        success: false,
-        error: 'Please enable Google Provider in Firebase Console (Authentication > Sign-in method > Google).'
+        error: 'Sign-in window closed by user.'
       };
     }
 
@@ -436,7 +444,7 @@ export async function signInWithGooglePopup(): Promise<{ success: boolean; email
   }
 }
 
+
 export function isFirebaseConfigured(): boolean {
   return hasRealFirebaseConfig;
 }
-

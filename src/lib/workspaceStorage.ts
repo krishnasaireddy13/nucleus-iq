@@ -15,15 +15,8 @@ import {
   onSnapshot,
   getDocs,
   query,
-  orderBy
+  writeBatch
 } from 'firebase/firestore';
-
-const STORAGE_PROJECTS_KEY = 'nucleus_workspace_projects_v1';
-const STORAGE_TASKS_KEY = 'nucleus_workspace_tasks_v1';
-const STORAGE_COMMENTS_KEY = 'nucleus_workspace_comments_v1';
-const STORAGE_NOTES_KEY = 'nucleus_workspace_stickynotes_v1';
-const STORAGE_TODOS_KEY = 'nucleus_workspace_todos_v1';
-const STORAGE_CHANNELS_KEY = 'nucleus_workspace_channels_v1';
 
 // Initial Channels
 const DEFAULT_CHANNELS: WorkspaceChannel[] = [
@@ -267,31 +260,50 @@ const DEFAULT_TODOS: WorkspaceTodoItem[] = [
   }
 ];
 
+// In-Memory runtime caches for instant UI reactivity
+let inMemoryProjects: WorkspaceProject[] = [...DEFAULT_PROJECTS];
+let inMemoryTasks: WorkspaceTask[] = [...DEFAULT_TASKS];
+let inMemoryComments: WorkspaceComment[] = [...DEFAULT_COMMENTS];
+let inMemoryNotes: WorkspaceStickyNote[] = [...DEFAULT_NOTES];
+let inMemoryTodos: WorkspaceTodoItem[] = [...DEFAULT_TODOS];
+let inMemoryChannels: WorkspaceChannel[] = [...DEFAULT_CHANNELS];
+
 /* ─────────────────────────────────────────────────────────────
-   PROJECTS STORAGE HELPERS
+   GENERIC HELPERS — Firestore batch seed for initial data
+   ───────────────────────────────────────────────────────────── */
+async function seedCollectionIfEmpty<T extends { id: string }>(
+  collectionName: string,
+  defaults: T[]
+): Promise<void> {
+  if (!hasRealFirebaseConfig) return;
+  try {
+    const snap = await getDocs(collection(db, collectionName));
+    if (snap.empty) {
+      const batch = writeBatch(db);
+      defaults.forEach((item) => {
+        batch.set(doc(db, collectionName, item.id), item);
+      });
+      await batch.commit();
+    }
+  } catch (e) {
+    console.warn(`Seed ${collectionName} failed:`, e);
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   PROJECTS CLOUD HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredProjects(): WorkspaceProject[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_PROJECTS_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(DEFAULT_PROJECTS));
-      return DEFAULT_PROJECTS;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_PROJECTS;
-  }
+  return inMemoryProjects;
 }
 
 export function saveStoredProjects(projects: WorkspaceProject[]): void {
-  try {
-    localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(projects));
-  } catch (err) {
-    console.error('Failed to save projects', err);
-  }
+  inMemoryProjects = projects;
 }
 
-export function addProject(project: Omit<WorkspaceProject, 'id' | 'createdAt' | 'updatedAt' | 'progressPercentage'>): WorkspaceProject {
+export function addProject(
+  project: Omit<WorkspaceProject, 'id' | 'createdAt' | 'updatedAt' | 'progressPercentage'>
+): WorkspaceProject {
   const all = getStoredProjects();
   const newProj: WorkspaceProject = {
     ...project,
@@ -303,13 +315,14 @@ export function addProject(project: Omit<WorkspaceProject, 'id' | 'createdAt' | 
   const updated = [newProj, ...all];
   saveStoredProjects(updated);
 
-  // Background Cloud Sync with timeout protection
   if (hasRealFirebaseConfig) {
     try {
       const projRef = doc(db, 'workspace_projects', newProj.id);
-      setDoc(projRef, newProj, { merge: true }).catch(console.warn);
+      setDoc(projRef, newProj, { merge: true }).catch((err) => {
+        console.error('Project cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Project cloud sync error:', e);
+      console.error('Project cloud sync error:', e);
     }
   }
 
@@ -326,10 +339,12 @@ export function updateProject(id: string, updates: Partial<WorkspaceProject>): W
       const target = updated.find(p => p.id === id);
       if (target) {
         const projRef = doc(db, 'workspace_projects', id);
-        setDoc(projRef, target, { merge: true }).catch(console.warn);
+        setDoc(projRef, target, { merge: true }).catch((err) => {
+          console.error('Project update cloud sync error:', err);
+        });
       }
     } catch (e) {
-      console.warn('Project update cloud sync error:', e);
+      console.error('Project update cloud sync error:', e);
     }
   }
 
@@ -340,15 +355,21 @@ export function deleteProject(id: string): WorkspaceProject[] {
   const all = getStoredProjects();
   const updated = all.filter(p => p.id !== id);
   saveStoredProjects(updated);
-  // Also clean up tasks for this project
+
   const tasks = getStoredTasks().filter(t => t.projectId !== id);
   saveStoredTasks(tasks);
 
   if (hasRealFirebaseConfig) {
     try {
-      deleteDoc(doc(db, 'workspace_projects', id)).catch(console.warn);
+      deleteDoc(doc(db, 'workspace_projects', id)).catch((err) => {
+        console.error('Project delete cloud sync error:', err);
+      });
+      const tasksToDelete = inMemoryTasks.filter(t => t.projectId === id);
+      tasksToDelete.forEach(t => {
+        deleteDoc(doc(db, 'workspace_tasks', t.id)).catch(console.warn);
+      });
     } catch (e) {
-      console.warn('Project delete cloud sync error:', e);
+      console.error('Project delete cloud sync error:', e);
     }
   }
 
@@ -356,27 +377,14 @@ export function deleteProject(id: string): WorkspaceProject[] {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   TASKS STORAGE HELPERS
+   TASKS CLOUD HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredTasks(): WorkspaceTask[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_TASKS_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(DEFAULT_TASKS));
-      return DEFAULT_TASKS;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_TASKS;
-  }
+  return inMemoryTasks;
 }
 
 export function saveStoredTasks(tasks: WorkspaceTask[]): void {
-  try {
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(tasks));
-  } catch (err) {
-    console.error('Failed to save tasks', err);
-  }
+  inMemoryTasks = tasks;
 }
 
 export function addTask(task: Omit<WorkspaceTask, 'id' | 'createdAt' | 'updatedAt'>): WorkspaceTask {
@@ -394,9 +402,11 @@ export function addTask(task: Omit<WorkspaceTask, 'id' | 'createdAt' | 'updatedA
   if (hasRealFirebaseConfig) {
     try {
       const taskRef = doc(db, 'workspace_tasks', newTask.id);
-      setDoc(taskRef, newTask, { merge: true }).catch(console.warn);
+      setDoc(taskRef, newTask, { merge: true }).catch((err) => {
+        console.error('Task cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Task cloud sync error:', e);
+      console.error('Task cloud sync error:', e);
     }
   }
 
@@ -405,22 +415,28 @@ export function addTask(task: Omit<WorkspaceTask, 'id' | 'createdAt' | 'updatedA
 
 export function updateTask(id: string, updates: Partial<WorkspaceTask>): WorkspaceTask[] {
   const all = getStoredTasks();
-  const target = all.find(t => t.id === id);
-  const updated = all.map(t => t.id === id ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t);
+  let targetProjectId = '';
+  const updated = all.map(t => {
+    if (t.id === id) {
+      targetProjectId = t.projectId;
+      return { ...t, ...updates, updatedAt: new Date().toISOString() };
+    }
+    return t;
+  });
   saveStoredTasks(updated);
-  if (target) {
-    recomputeProjectProgress(target.projectId);
-  }
+  if (targetProjectId) recomputeProjectProgress(targetProjectId);
 
   if (hasRealFirebaseConfig) {
     try {
-      const updatedTask = updated.find(t => t.id === id);
-      if (updatedTask) {
+      const target = updated.find(t => t.id === id);
+      if (target) {
         const taskRef = doc(db, 'workspace_tasks', id);
-        setDoc(taskRef, updatedTask, { merge: true }).catch(console.warn);
+        setDoc(taskRef, target, { merge: true }).catch((err) => {
+          console.error('Task update cloud sync error:', err);
+        });
       }
     } catch (e) {
-      console.warn('Task update cloud sync error:', e);
+      console.error('Task update cloud sync error:', e);
     }
   }
 
@@ -432,15 +448,15 @@ export function deleteTask(id: string): WorkspaceTask[] {
   const target = all.find(t => t.id === id);
   const updated = all.filter(t => t.id !== id);
   saveStoredTasks(updated);
-  if (target) {
-    recomputeProjectProgress(target.projectId);
-  }
+  if (target) recomputeProjectProgress(target.projectId);
 
   if (hasRealFirebaseConfig) {
     try {
-      deleteDoc(doc(db, 'workspace_tasks', id)).catch(console.warn);
+      deleteDoc(doc(db, 'workspace_tasks', id)).catch((err) => {
+        console.error('Task delete cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Task delete cloud sync error:', e);
+      console.error('Task delete cloud sync error:', e);
     }
   }
 
@@ -459,24 +475,11 @@ function recomputeProjectProgress(projectId: string) {
    COMMENTS & TEAM CHAT HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredComments(): WorkspaceComment[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_COMMENTS_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_COMMENTS_KEY, JSON.stringify(DEFAULT_COMMENTS));
-      return DEFAULT_COMMENTS;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_COMMENTS;
-  }
+  return inMemoryComments;
 }
 
 export function saveStoredComments(comments: WorkspaceComment[]): void {
-  try {
-    localStorage.setItem(STORAGE_COMMENTS_KEY, JSON.stringify(comments));
-  } catch (err) {
-    console.error('Failed to save comments', err);
-  }
+  inMemoryComments = comments;
 }
 
 export function addComment(comment: Omit<WorkspaceComment, 'id' | 'createdAt'>): WorkspaceComment {
@@ -492,9 +495,11 @@ export function addComment(comment: Omit<WorkspaceComment, 'id' | 'createdAt'>):
   if (hasRealFirebaseConfig) {
     try {
       const commRef = doc(db, 'workspace_comments', newComment.id);
-      setDoc(commRef, newComment, { merge: true }).catch(console.warn);
+      setDoc(commRef, newComment, { merge: true }).catch((err) => {
+        console.error('Comment cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Comment cloud sync error:', e);
+      console.error('Comment cloud sync error:', e);
     }
   }
 
@@ -502,27 +507,14 @@ export function addComment(comment: Omit<WorkspaceComment, 'id' | 'createdAt'>):
 }
 
 /* ─────────────────────────────────────────────────────────────
-   STICKY NOTES STORAGE HELPERS
+   STICKY NOTES CLOUD HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredStickyNotes(): WorkspaceStickyNote[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_NOTES_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_NOTES_KEY, JSON.stringify(DEFAULT_NOTES));
-      return DEFAULT_NOTES;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_NOTES;
-  }
+  return inMemoryNotes;
 }
 
 export function saveStoredStickyNotes(notes: WorkspaceStickyNote[]): void {
-  try {
-    localStorage.setItem(STORAGE_NOTES_KEY, JSON.stringify(notes));
-  } catch (err) {
-    console.error('Failed to save sticky notes', err);
-  }
+  inMemoryNotes = notes;
 }
 
 export function addStickyNote(note: Omit<WorkspaceStickyNote, 'id' | 'updatedAt'>): WorkspaceStickyNote {
@@ -538,9 +530,11 @@ export function addStickyNote(note: Omit<WorkspaceStickyNote, 'id' | 'updatedAt'
   if (hasRealFirebaseConfig) {
     try {
       const noteRef = doc(db, 'workspace_stickynotes', newNote.id);
-      setDoc(noteRef, newNote, { merge: true }).catch(console.warn);
+      setDoc(noteRef, newNote, { merge: true }).catch((err) => {
+        console.error('Note cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Note cloud sync error:', e);
+      console.error('Note cloud sync error:', e);
     }
   }
 
@@ -557,10 +551,12 @@ export function updateStickyNote(id: string, updates: Partial<WorkspaceStickyNot
       const target = updated.find(n => n.id === id);
       if (target) {
         const noteRef = doc(db, 'workspace_stickynotes', id);
-        setDoc(noteRef, target, { merge: true }).catch(console.warn);
+        setDoc(noteRef, target, { merge: true }).catch((err) => {
+          console.error('Note update cloud sync error:', err);
+        });
       }
     } catch (e) {
-      console.warn('Note update cloud sync error:', e);
+      console.error('Note update cloud sync error:', e);
     }
   }
 
@@ -574,9 +570,11 @@ export function deleteStickyNote(id: string): WorkspaceStickyNote[] {
 
   if (hasRealFirebaseConfig) {
     try {
-      deleteDoc(doc(db, 'workspace_stickynotes', id)).catch(console.warn);
+      deleteDoc(doc(db, 'workspace_stickynotes', id)).catch((err) => {
+        console.error('Note delete cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Note delete cloud sync error:', e);
+      console.error('Note delete cloud sync error:', e);
     }
   }
 
@@ -584,27 +582,14 @@ export function deleteStickyNote(id: string): WorkspaceStickyNote[] {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   TODOS STORAGE HELPERS
+   TODOS CLOUD HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredTodos(): WorkspaceTodoItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_TODOS_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_TODOS_KEY, JSON.stringify(DEFAULT_TODOS));
-      return DEFAULT_TODOS;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_TODOS;
-  }
+  return inMemoryTodos;
 }
 
 export function saveStoredTodos(todos: WorkspaceTodoItem[]): void {
-  try {
-    localStorage.setItem(STORAGE_TODOS_KEY, JSON.stringify(todos));
-  } catch (err) {
-    console.error('Failed to save todos', err);
-  }
+  inMemoryTodos = todos;
 }
 
 export function addTodo(todo: Omit<WorkspaceTodoItem, 'id' | 'createdAt'>): WorkspaceTodoItem {
@@ -620,9 +605,11 @@ export function addTodo(todo: Omit<WorkspaceTodoItem, 'id' | 'createdAt'>): Work
   if (hasRealFirebaseConfig) {
     try {
       const todoRef = doc(db, 'workspace_todos', newTodo.id);
-      setDoc(todoRef, newTodo, { merge: true }).catch(console.warn);
+      setDoc(todoRef, newTodo, { merge: true }).catch((err) => {
+        console.error('Todo cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Todo cloud sync error:', e);
+      console.error('Todo cloud sync error:', e);
     }
   }
 
@@ -639,10 +626,12 @@ export function toggleTodo(id: string): WorkspaceTodoItem[] {
       const target = updated.find(t => t.id === id);
       if (target) {
         const todoRef = doc(db, 'workspace_todos', id);
-        setDoc(todoRef, target, { merge: true }).catch(console.warn);
+        setDoc(todoRef, target, { merge: true }).catch((err) => {
+          console.error('Todo toggle cloud sync error:', err);
+        });
       }
     } catch (e) {
-      console.warn('Todo toggle cloud sync error:', e);
+      console.error('Todo toggle cloud sync error:', e);
     }
   }
 
@@ -656,9 +645,11 @@ export function deleteTodo(id: string): WorkspaceTodoItem[] {
 
   if (hasRealFirebaseConfig) {
     try {
-      deleteDoc(doc(db, 'workspace_todos', id)).catch(console.warn);
+      deleteDoc(doc(db, 'workspace_todos', id)).catch((err) => {
+        console.error('Todo delete cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Todo delete cloud sync error:', e);
+      console.error('Todo delete cloud sync error:', e);
     }
   }
 
@@ -678,16 +669,15 @@ export function subscribeToWorkspaceProjects(onUpdate: (projects: WorkspaceProje
     return onSnapshot(q, (snapshot) => {
       if (!snapshot.empty) {
         const remote: WorkspaceProject[] = [];
-        snapshot.forEach((docSnap) => {
-          remote.push(docSnap.data() as WorkspaceProject);
-        });
+        snapshot.forEach((docSnap) => remote.push(docSnap.data() as WorkspaceProject));
         saveStoredProjects(remote);
         onUpdate(remote);
       } else {
+        seedCollectionIfEmpty('workspace_projects', DEFAULT_PROJECTS);
         onUpdate(getStoredProjects());
       }
     }, (err) => {
-      console.warn('Projects snapshot subscription error:', err);
+      console.warn('Projects snapshot error:', err);
       onUpdate(getStoredProjects());
     });
   } catch (err) {
@@ -706,16 +696,15 @@ export function subscribeToWorkspaceTasks(onUpdate: (tasks: WorkspaceTask[]) => 
     return onSnapshot(q, (snapshot) => {
       if (!snapshot.empty) {
         const remote: WorkspaceTask[] = [];
-        snapshot.forEach((docSnap) => {
-          remote.push(docSnap.data() as WorkspaceTask);
-        });
+        snapshot.forEach((docSnap) => remote.push(docSnap.data() as WorkspaceTask));
         saveStoredTasks(remote);
         onUpdate(remote);
       } else {
+        seedCollectionIfEmpty('workspace_tasks', DEFAULT_TASKS);
         onUpdate(getStoredTasks());
       }
     }, (err) => {
-      console.warn('Tasks snapshot subscription error:', err);
+      console.warn('Tasks snapshot error:', err);
       onUpdate(getStoredTasks());
     });
   } catch (err) {
@@ -732,28 +721,23 @@ export function subscribeToWorkspaceComments(onUpdate: (comments: WorkspaceComme
   try {
     const q = query(collection(db, 'workspace_comments'));
     return onSnapshot(q, (snapshot) => {
-      const local = getStoredComments();
       const commentMap = new Map<string, WorkspaceComment>();
 
-      // Populate local first
-      local.forEach((c) => commentMap.set(c.id, c));
-
-      // Merge remote comments
       if (!snapshot.empty) {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as WorkspaceComment;
-          if (data && data.id) {
-            commentMap.set(data.id, data);
-          }
+          if (data && data.id) commentMap.set(data.id, data);
         });
+        const merged = Array.from(commentMap.values());
+        merged.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        saveStoredComments(merged);
+        onUpdate(merged);
+      } else {
+        seedCollectionIfEmpty('workspace_comments', DEFAULT_COMMENTS);
+        onUpdate(getStoredComments());
       }
-
-      const merged = Array.from(commentMap.values());
-      merged.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-      saveStoredComments(merged);
-      onUpdate(merged);
     }, (err) => {
-      console.warn('Comments snapshot subscription error:', err);
+      console.warn('Comments snapshot error:', err);
       onUpdate(getStoredComments());
     });
   } catch (err) {
@@ -772,16 +756,15 @@ export function subscribeToWorkspaceStickyNotes(onUpdate: (notes: WorkspaceStick
     return onSnapshot(q, (snapshot) => {
       if (!snapshot.empty) {
         const remote: WorkspaceStickyNote[] = [];
-        snapshot.forEach((docSnap) => {
-          remote.push(docSnap.data() as WorkspaceStickyNote);
-        });
+        snapshot.forEach((docSnap) => remote.push(docSnap.data() as WorkspaceStickyNote));
         saveStoredStickyNotes(remote);
         onUpdate(remote);
       } else {
+        seedCollectionIfEmpty('workspace_stickynotes', DEFAULT_NOTES);
         onUpdate(getStoredStickyNotes());
       }
     }, (err) => {
-      console.warn('Notes snapshot subscription error:', err);
+      console.warn('Notes snapshot error:', err);
       onUpdate(getStoredStickyNotes());
     });
   } catch (err) {
@@ -800,16 +783,15 @@ export function subscribeToWorkspaceTodos(onUpdate: (todos: WorkspaceTodoItem[])
     return onSnapshot(q, (snapshot) => {
       if (!snapshot.empty) {
         const remote: WorkspaceTodoItem[] = [];
-        snapshot.forEach((docSnap) => {
-          remote.push(docSnap.data() as WorkspaceTodoItem);
-        });
+        snapshot.forEach((docSnap) => remote.push(docSnap.data() as WorkspaceTodoItem));
         saveStoredTodos(remote);
         onUpdate(remote);
       } else {
+        seedCollectionIfEmpty('workspace_todos', DEFAULT_TODOS);
         onUpdate(getStoredTodos());
       }
     }, (err) => {
-      console.warn('Todos snapshot subscription error:', err);
+      console.warn('Todos snapshot error:', err);
       onUpdate(getStoredTodos());
     });
   } catch (err) {
@@ -819,27 +801,14 @@ export function subscribeToWorkspaceTodos(onUpdate: (todos: WorkspaceTodoItem[])
 }
 
 /* ─────────────────────────────────────────────────────────────
-   CHANNELS STORAGE & LIVE SYNC HELPERS
+   CHANNELS CLOUD & LIVE SYNC HELPERS
    ───────────────────────────────────────────────────────────── */
 export function getStoredChannels(): WorkspaceChannel[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_CHANNELS_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_CHANNELS_KEY, JSON.stringify(DEFAULT_CHANNELS));
-      return DEFAULT_CHANNELS;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    return DEFAULT_CHANNELS;
-  }
+  return inMemoryChannels;
 }
 
 export function saveStoredChannels(channels: WorkspaceChannel[]): void {
-  try {
-    localStorage.setItem(STORAGE_CHANNELS_KEY, JSON.stringify(channels));
-  } catch (err) {
-    console.error('Failed to save channels', err);
-  }
+  inMemoryChannels = channels;
 }
 
 export function addChannel(channel: Omit<WorkspaceChannel, 'id' | 'createdAt'>): WorkspaceChannel {
@@ -855,9 +824,11 @@ export function addChannel(channel: Omit<WorkspaceChannel, 'id' | 'createdAt'>):
   if (hasRealFirebaseConfig) {
     try {
       const chanRef = doc(db, 'workspace_channels', newChan.id);
-      setDoc(chanRef, newChan, { merge: true }).catch(console.warn);
+      setDoc(chanRef, newChan, { merge: true }).catch((err) => {
+        console.error('Channel cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Channel cloud sync error:', e);
+      console.error('Channel cloud sync error:', e);
     }
   }
 
@@ -867,17 +838,18 @@ export function addChannel(channel: Omit<WorkspaceChannel, 'id' | 'createdAt'>):
 export function deleteChannel(channelId: string): WorkspaceChannel[] {
   const all = getStoredChannels();
   const target = all.find(c => c.id === channelId);
-  if (target?.isDefault) {
-    return all; // Don't delete default system channels
-  }
+  if (target?.isDefault) return all;
+
   const updated = all.filter(c => c.id !== channelId);
   saveStoredChannels(updated);
 
   if (hasRealFirebaseConfig) {
     try {
-      deleteDoc(doc(db, 'workspace_channels', channelId)).catch(console.warn);
+      deleteDoc(doc(db, 'workspace_channels', channelId)).catch((err) => {
+        console.error('Channel delete cloud sync error:', err);
+      });
     } catch (e) {
-      console.warn('Channel delete cloud sync error:', e);
+      console.error('Channel delete cloud sync error:', e);
     }
   }
 
@@ -892,25 +864,20 @@ export function subscribeToWorkspaceChannels(onUpdate: (channels: WorkspaceChann
   try {
     const q = query(collection(db, 'workspace_channels'));
     return onSnapshot(q, (snapshot) => {
+      const merged = [...DEFAULT_CHANNELS];
       if (!snapshot.empty) {
-        const remote: WorkspaceChannel[] = [];
         snapshot.forEach((docSnap) => {
-          remote.push(docSnap.data() as WorkspaceChannel);
-        });
-        // Merge with defaults if missing
-        const merged = [...DEFAULT_CHANNELS];
-        remote.forEach(r => {
-          if (!merged.find(m => m.id === r.id)) {
-            merged.push(r);
-          }
+          const r = docSnap.data() as WorkspaceChannel;
+          if (!merged.find(m => m.id === r.id)) merged.push(r);
         });
         saveStoredChannels(merged);
         onUpdate(merged);
       } else {
+        seedCollectionIfEmpty('workspace_channels', DEFAULT_CHANNELS);
         onUpdate(getStoredChannels());
       }
     }, (err) => {
-      console.warn('Channels snapshot subscription error:', err);
+      console.warn('Channels snapshot error:', err);
       onUpdate(getStoredChannels());
     });
   } catch (err) {
@@ -918,5 +885,3 @@ export function subscribeToWorkspaceChannels(onUpdate: (channels: WorkspaceChann
     return () => {};
   }
 }
-
-

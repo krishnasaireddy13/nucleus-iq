@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+
 import {
   FlaskConical, Sparkles, Scale, BookOpen, Sliders,
   RefreshCw, CheckCircle2, AlertTriangle, Layers, Zap,
@@ -16,8 +17,10 @@ import {
   saveRecipeRecord,
   deleteRecipeRecord,
   clearAllRecipeRecords,
+  subscribeToRecipeRecords,
   SavedRecipeRecord
 } from '../../lib/auditStorage';
+
 import { BOMEditor } from './BOMEditor';
 import { NutritionAndHFSSPanel } from './NutritionAndHFSSPanel';
 import { AdditiveValidatorView } from './AdditiveValidatorView';
@@ -119,29 +122,36 @@ export const RecipeFormulatorTab: React.FC<RecipeFormulatorTabProps> = ({
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipeRecord[]>(() => getSavedRecipeRecords());
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    const unsubscribe = subscribeToRecipeRecords((cloudRecipes) => {
+      setSavedRecipes(cloudRecipes);
+    });
+    return () => unsubscribe();
+  }, []);
+
   // Core calculations
   const nutrition = calculateRecipeNutrition(recipe);
   const hfss = evaluateHFSSScore(nutrition, recipe.isLiquid);
   const claims = validateStatutoryClaims(nutrition, recipe.isLiquid);
 
-  const handleSaveRecipe = () => {
-    saveRecipeRecord(recipe, nutrition);
-    setSavedRecipes(getSavedRecipeRecords());
-    setSaveSuccessMsg(`Saved "${recipe.name}" to database!`);
+  const handleSaveRecipe = async () => {
+    await saveRecipeRecord(recipe, nutrition);
+    setSaveSuccessMsg(`Saved "${recipe.name}" to cloud database!`);
     setTimeout(() => setSaveSuccessMsg(null), 3000);
   };
 
-  const handleDeleteRecipe = (id: string) => {
-    const updated = deleteRecipeRecord(id);
+  const handleDeleteRecipe = async (id: string) => {
+    const updated = await deleteRecipeRecord(id);
     setSavedRecipes(updated);
   };
 
-  const handleClearAllRecipes = () => {
-    if (window.confirm('Are you sure you want to permanently delete all saved recipe records?')) {
-      clearAllRecipeRecords();
+  const handleClearAllRecipes = async () => {
+    if (window.confirm('Are you sure you want to permanently delete all saved cloud recipe records?')) {
+      await clearAllRecipeRecords();
       setSavedRecipes([]);
     }
   };
+
 
   const handleLoadRecipe = (rec: SavedRecipeRecord) => {
     setRecipe(rec.recipe);

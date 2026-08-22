@@ -4,21 +4,15 @@ import { getStoredDynamicRules, saveStoredDynamicRules } from './ruleStorage';
 import { FSSAIRuleRecord } from '../types/fssaiRule';
 import { recordAuditChange, clearAllAuditLogs, saveStoredChangeLogs } from './changeLogStorage';
 import masterDb from '../data/masterDatabase.json';
-
-const ATTRIBUTES_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_ATTRIBUTES_V3';
-const CATEGORIES_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_FCS_CATEGORIES_V3';
-const MODULES_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_COMPLIANCE_MODULES_V3';
-const COMMODITY_STANDARDS_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_COMMODITY_STANDARDS_V3';
-const ADDITIVE_MPL_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_ADDITIVE_MPL_V3';
-const CONTAMINANTS_MICRO_STORAGE_KEY = 'NUCLEUS_IQ_DYNAMIC_CONTAMINANTS_MICRO_V3';
-
-// In-memory caches to guarantee persistence across route and component mounts
-let inMemoryAttributesCache: AttributeTaxonomyItem[] | null = null;
-let inMemoryCategoriesCache: FCSCategoryItem[] | null = null;
-let inMemoryModulesCache: Record<string, { code: string; name: string; category: string }> | null = null;
-let inMemoryCommodityStandardsCache: any[] | null = null;
-let inMemoryAdditiveMPLCache: any[] | null = null;
-let inMemoryContaminantsMicroCache: any[] | null = null;
+import { db, hasRealFirebaseConfig } from './firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  getDocs,
+  query,
+  writeBatch
+} from 'firebase/firestore';
 
 const DEFAULT_ATTRIBUTES = masterDb.attributes as unknown as AttributeTaxonomyItem[];
 const DEFAULT_CATEGORIES = masterDb.categories as unknown as FCSCategoryItem[];
@@ -27,93 +21,72 @@ const DEFAULT_COMMODITY_STANDARDS = ((masterDb as any).commodityStandards || [])
 const DEFAULT_ADDITIVE_MPL = ((masterDb as any).additiveMPL || []) as any[];
 const DEFAULT_CONTAMINANTS_MICRO = ((masterDb as any).contaminantsMicro || []) as any[];
 
+// In-memory runtime caches — no localStorage
+let inMemoryAttributesCache: AttributeTaxonomyItem[] = DEFAULT_ATTRIBUTES;
+let inMemoryCategoriesCache: FCSCategoryItem[] = DEFAULT_CATEGORIES;
+let inMemoryModulesCache: Record<string, { code: string; name: string; category: string }> = DEFAULT_MODULES;
+let inMemoryCommodityStandardsCache: any[] = DEFAULT_COMMODITY_STANDARDS;
+let inMemoryAdditiveMPLCache: any[] = DEFAULT_ADDITIVE_MPL;
+let inMemoryContaminantsMicroCache: any[] = DEFAULT_CONTAMINANTS_MICRO;
+
 export function getStoredCommodityStandards(): any[] {
-  if (inMemoryCommodityStandardsCache !== null) {
-    return inMemoryCommodityStandardsCache;
-  }
-  try {
-    const raw = localStorage.getItem(COMMODITY_STANDARDS_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inMemoryCommodityStandardsCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading commodity standards:', err);
-  }
-  inMemoryCommodityStandardsCache = DEFAULT_COMMODITY_STANDARDS;
-  saveStoredCommodityStandards(DEFAULT_COMMODITY_STANDARDS);
-  return DEFAULT_COMMODITY_STANDARDS;
+  return inMemoryCommodityStandardsCache;
 }
 
 export function saveStoredCommodityStandards(standards: any[]): void {
-  try {
-    inMemoryCommodityStandardsCache = standards;
-    localStorage.setItem(COMMODITY_STANDARDS_STORAGE_KEY, JSON.stringify(standards));
-  } catch (err) {
-    console.error('Error saving commodity standards:', err);
+  inMemoryCommodityStandardsCache = standards;
+  if (hasRealFirebaseConfig) {
+    try {
+      standards.forEach(async (std) => {
+        if (std.id) {
+          const docRef = doc(db, 'taxonomy_standards', std.id);
+          await setDoc(docRef, std, { merge: true });
+        }
+      });
+    } catch (err) {
+      console.warn('Failed to sync commodity standards to Firestore:', err);
+    }
   }
 }
 
 export function getStoredAdditiveMPL(): any[] {
-  if (inMemoryAdditiveMPLCache !== null) {
-    return inMemoryAdditiveMPLCache;
-  }
-  try {
-    const raw = localStorage.getItem(ADDITIVE_MPL_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inMemoryAdditiveMPLCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading additive MPL:', err);
-  }
-  inMemoryAdditiveMPLCache = DEFAULT_ADDITIVE_MPL;
-  saveStoredAdditiveMPL(DEFAULT_ADDITIVE_MPL);
-  return DEFAULT_ADDITIVE_MPL;
+  return inMemoryAdditiveMPLCache;
 }
 
 export function saveStoredAdditiveMPL(additives: any[]): void {
-  try {
-    inMemoryAdditiveMPLCache = additives;
-    localStorage.setItem(ADDITIVE_MPL_STORAGE_KEY, JSON.stringify(additives));
-  } catch (err) {
-    console.error('Error saving additive MPL:', err);
+  inMemoryAdditiveMPLCache = additives;
+  if (hasRealFirebaseConfig) {
+    try {
+      additives.forEach(async (add) => {
+        if (add.id || add.insCode) {
+          const id = add.id || add.insCode;
+          const docRef = doc(db, 'taxonomy_additives', id.replace(/[^a-zA-Z0-9_-]/g, '_'));
+          await setDoc(docRef, add, { merge: true });
+        }
+      });
+    } catch (err) {
+      console.warn('Failed to sync additive MPL to Firestore:', err);
+    }
   }
 }
 
 export function getStoredContaminantsMicro(): any[] {
-  if (inMemoryContaminantsMicroCache !== null) {
-    return inMemoryContaminantsMicroCache;
-  }
-  try {
-    const raw = localStorage.getItem(CONTAMINANTS_MICRO_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inMemoryContaminantsMicroCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading contaminants micro:', err);
-  }
-  inMemoryContaminantsMicroCache = DEFAULT_CONTAMINANTS_MICRO;
-  saveStoredContaminantsMicro(DEFAULT_CONTAMINANTS_MICRO);
-  return DEFAULT_CONTAMINANTS_MICRO;
+  return inMemoryContaminantsMicroCache;
 }
 
 export function saveStoredContaminantsMicro(contaminants: any[]): void {
-  try {
-    inMemoryContaminantsMicroCache = contaminants;
-    localStorage.setItem(CONTAMINANTS_MICRO_STORAGE_KEY, JSON.stringify(contaminants));
-  } catch (err) {
-    console.error('Error saving contaminants micro:', err);
+  inMemoryContaminantsMicroCache = contaminants;
+  if (hasRealFirebaseConfig) {
+    try {
+      contaminants.forEach(async (contam) => {
+        if (contam.id) {
+          const docRef = doc(db, 'taxonomy_contaminants', contam.id);
+          await setDoc(docRef, contam, { merge: true });
+        }
+      });
+    } catch (err) {
+      console.warn('Failed to sync contaminants to Firestore:', err);
+    }
   }
 }
 
@@ -122,33 +95,20 @@ export function saveStoredContaminantsMicro(contaminants: any[]): void {
 // ─────────────────────────────────────────────────────────────
 
 export function getStoredAttributes(): AttributeTaxonomyItem[] {
-  if (inMemoryAttributesCache !== null) {
-    return inMemoryAttributesCache;
-  }
-  try {
-    const raw = localStorage.getItem(ATTRIBUTES_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inMemoryAttributesCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading stored attributes from localStorage:', err);
-  }
-  // Initialize with master database attributes only on initial first launch
-  inMemoryAttributesCache = DEFAULT_ATTRIBUTES;
-  saveStoredAttributes(DEFAULT_ATTRIBUTES);
-  return DEFAULT_ATTRIBUTES;
+  return inMemoryAttributesCache;
 }
 
 export function saveStoredAttributes(attributes: AttributeTaxonomyItem[]): void {
-  try {
-    inMemoryAttributesCache = attributes;
-    localStorage.setItem(ATTRIBUTES_STORAGE_KEY, JSON.stringify(attributes));
-  } catch (err) {
-    console.error('Error saving attributes to localStorage:', err);
+  inMemoryAttributesCache = attributes;
+  if (hasRealFirebaseConfig) {
+    try {
+      attributes.forEach(async (attr) => {
+        const docRef = doc(db, 'taxonomy_attributes', attr.id);
+        await setDoc(docRef, attr, { merge: true });
+      });
+    } catch (err) {
+      console.warn('Failed to sync taxonomy attributes to Firestore:', err);
+    }
   }
 }
 
@@ -163,9 +123,6 @@ export function resetAttributesToDefault(): AttributeTaxonomyItem[] {
   return DEFAULT_ATTRIBUTES;
 }
 
-/**
- * Adds or edits an attribute, and cascades changes to all referencing rules in the Rules Database
- */
 export function addOrUpdateAttribute(
   attribute: AttributeTaxonomyItem,
   previousId?: string
@@ -204,7 +161,6 @@ export function addOrUpdateAttribute(
   }
   saveStoredAttributes(updatedAttributes);
 
-  // CASCADE TO RULES DATABASE:
   let affectedRulesCount = 0;
   if (previousId && targetId !== newId) {
     const rules = getStoredDynamicRules();
@@ -228,9 +184,6 @@ export function addOrUpdateAttribute(
   return { attributes: updatedAttributes, affectedRulesCount };
 }
 
-/**
- * Deletes an attribute and cascades warnings/flags to referencing rules
- */
 export function deleteAttribute(
   attributeId: string
 ): { attributes: AttributeTaxonomyItem[]; affectedRulesCount: number } {
@@ -248,7 +201,6 @@ export function deleteAttribute(
     previousValue: prev,
   });
 
-  // CASCADE TO RULES DATABASE:
   const rules = getStoredDynamicRules();
   let affectedRulesCount = 0;
 
@@ -270,39 +222,25 @@ export function deleteAttribute(
   return { attributes: updatedAttributes, affectedRulesCount };
 }
 
-
 // ─────────────────────────────────────────────────────────────
 // 2. CATEGORIES (IN-FCS) DYNAMIC STORAGE & CASCADE
 // ─────────────────────────────────────────────────────────────
 
 export function getStoredCategories(): FCSCategoryItem[] {
-  if (inMemoryCategoriesCache !== null) {
-    return inMemoryCategoriesCache;
-  }
-  try {
-    const raw = localStorage.getItem(CATEGORIES_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        inMemoryCategoriesCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading stored FCS categories from localStorage:', err);
-  }
-  // Initialize with master defaults only on initial first launch
-  inMemoryCategoriesCache = DEFAULT_CATEGORIES;
-  saveStoredCategories(DEFAULT_CATEGORIES);
-  return DEFAULT_CATEGORIES;
+  return inMemoryCategoriesCache;
 }
 
 export function saveStoredCategories(categories: FCSCategoryItem[]): void {
-  try {
-    inMemoryCategoriesCache = categories;
-    localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categories));
-  } catch (err) {
-    console.error('Error saving FCS categories to localStorage:', err);
+  inMemoryCategoriesCache = categories;
+  if (hasRealFirebaseConfig) {
+    try {
+      categories.forEach(async (cat) => {
+        const docRef = doc(db, 'taxonomy_categories', cat.code.replace(/[^a-zA-Z0-9_-]/g, '_'));
+        await setDoc(docRef, cat, { merge: true });
+      });
+    } catch (err) {
+      console.warn('Failed to sync taxonomy categories to Firestore:', err);
+    }
   }
 }
 
@@ -318,9 +256,6 @@ export function resetCategoriesToDefault(): FCSCategoryItem[] {
   return DEFAULT_CATEGORIES;
 }
 
-/**
- * Adds or edits an FCS category and cascades FCS code renames to Rules and Sub-categories
- */
 export function addOrUpdateCategory(
   category: FCSCategoryItem,
   previousCode?: string
@@ -358,7 +293,6 @@ export function addOrUpdateCategory(
     });
   }
 
-  // Cascade parent code updates to children if code changed
   if (previousCode && targetCode !== newCode) {
     updatedCategories = updatedCategories.map(c => {
       if (c.parentCode?.trim() === targetCode) {
@@ -369,7 +303,6 @@ export function addOrUpdateCategory(
   }
   saveStoredCategories(updatedCategories);
 
-  // CASCADE TO RULES DATABASE:
   let affectedRulesCount = 0;
   if (previousCode && targetCode !== newCode) {
     const rules = getStoredDynamicRules();
@@ -406,9 +339,6 @@ export function addOrUpdateCategory(
   return { categories: updatedCategories, affectedRulesCount };
 }
 
-/**
- * Deletes an FCS category and removes its code from all rule applicability lists
- */
 export function deleteCategory(
   categoryCode: string
 ): { categories: FCSCategoryItem[]; affectedRulesCount: number } {
@@ -426,7 +356,6 @@ export function deleteCategory(
     previousValue: prev,
   });
 
-  // CASCADE TO RULES DATABASE:
   const rules = getStoredDynamicRules();
   let affectedRulesCount = 0;
 
@@ -463,41 +392,25 @@ export function deleteCategory(
   return { categories: updatedCategories, affectedRulesCount };
 }
 
-
 // ─────────────────────────────────────────────────────────────
 // 3. COMPLIANCE MODULES (LM-M01 to LM-M30) DYNAMIC STORAGE & CASCADE
 // ─────────────────────────────────────────────────────────────
 
 export function getStoredModules(): Record<string, { code: string; name: string; category: string }> {
-  if (inMemoryModulesCache !== null) {
-    return inMemoryModulesCache;
-  }
-  try {
-    const raw = localStorage.getItem(MODULES_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        inMemoryModulesCache = parsed;
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Error reading stored compliance modules from localStorage:', err);
-  }
-  // Initialize with master defaults only on initial first launch
-  inMemoryModulesCache = DEFAULT_MODULES;
-  saveStoredModules(DEFAULT_MODULES);
-  return DEFAULT_MODULES;
+  return inMemoryModulesCache;
 }
 
-export function saveStoredModules(
-  modules: Record<string, { code: string; name: string; category: string }>
-): void {
-  try {
-    inMemoryModulesCache = modules;
-    localStorage.setItem(MODULES_STORAGE_KEY, JSON.stringify(modules));
-  } catch (err) {
-    console.error('Error saving compliance modules to localStorage:', err);
+export function saveStoredModules(modules: Record<string, { code: string; name: string; category: string }>): void {
+  inMemoryModulesCache = modules;
+  if (hasRealFirebaseConfig) {
+    try {
+      Object.entries(modules).forEach(async ([key, mod]) => {
+        const docRef = doc(db, 'taxonomy_modules', key);
+        await setDoc(docRef, mod, { merge: true });
+      });
+    } catch (err) {
+      console.warn('Failed to sync compliance modules to Firestore:', err);
+    }
   }
 }
 
@@ -508,52 +421,49 @@ export function resetModulesToDefault(): Record<string, { code: string; name: st
     entityType: 'MODULE',
     action: 'CLEAR',
     entityId: 'ALL_MODULES',
-    summary: 'Reset compliance modules to standard 30-module audit registry',
+    summary: 'Reset compliance modules taxonomy to standard LM-M01 through LM-M30',
   });
   return DEFAULT_MODULES;
 }
 
-/**
- * Adds or edits a compliance module and cascades module code renames to Rules and Attributes
- */
 export function addOrUpdateModule(
-  moduleItem: { code: string; name: string; category: string },
+  module: { code: string; name: string; category: string },
   previousCode?: string
 ): { modules: Record<string, { code: string; name: string; category: string }>; affectedRulesCount: number } {
   const current = getStoredModules();
-  const targetCode = (previousCode || moduleItem.code).trim().toUpperCase();
-  const newCode = moduleItem.code.trim().toUpperCase();
+  const targetCode = (previousCode || module.code).trim();
+  const newCode = module.code.trim();
 
-  const isCreate = !current[targetCode];
+  const prev = current[targetCode];
   const updatedModules = { ...current };
+
   if (previousCode && targetCode !== newCode) {
     delete updatedModules[targetCode];
   }
-  updatedModules[newCode] = { ...moduleItem, code: newCode };
+  updatedModules[newCode] = { ...module, code: newCode };
   saveStoredModules(updatedModules);
 
-  recordAuditChange({
-    entityType: 'MODULE',
-    action: isCreate ? 'CREATE' : 'UPDATE',
-    entityId: newCode,
-    summary: `${isCreate ? 'Created' : 'Updated'} Compliance Module ${newCode} (${moduleItem.name})`,
-    details: `Category Group: ${moduleItem.category}`,
-    newValue: moduleItem,
-  });
-
-  // CASCADE TO ATTRIBUTES:
-  if (previousCode && targetCode !== newCode) {
-    const attributes = getStoredAttributes();
-    const updatedAttributes = attributes.map(a => {
-      if (a.moduleCode.trim().toUpperCase() === targetCode) {
-        return { ...a, moduleCode: newCode };
-      }
-      return a;
+  if (prev) {
+    recordAuditChange({
+      entityType: 'MODULE',
+      action: 'UPDATE',
+      entityId: newCode,
+      summary: `Updated Compliance Module ${newCode} (${module.name})`,
+      details: `Category: ${module.category}`,
+      previousValue: prev,
+      newValue: module,
     });
-    saveStoredAttributes(updatedAttributes);
+  } else {
+    recordAuditChange({
+      entityType: 'MODULE',
+      action: 'CREATE',
+      entityId: newCode,
+      summary: `Created new Compliance Module ${newCode} (${module.name})`,
+      details: `Category: ${module.category}`,
+      newValue: module,
+    });
   }
 
-  // CASCADE TO RULES DATABASE:
   let affectedRulesCount = 0;
   if (previousCode && targetCode !== newCode) {
     const rules = getStoredDynamicRules();
@@ -561,15 +471,10 @@ export function addOrUpdateModule(
       let isChanged = false;
       let r = { ...rule };
 
-      if ((r.module_id || '').trim().toUpperCase() === targetCode) {
+      if ((r.module_id || '').trim() === targetCode) {
         r.module_id = newCode;
         isChanged = true;
       }
-      if ((r.module_code || '').trim().toUpperCase() === targetCode) {
-        r.module_code = newCode;
-        isChanged = true;
-      }
-
       if (isChanged) affectedRulesCount++;
       return r;
     });
@@ -582,15 +487,13 @@ export function addOrUpdateModule(
   return { modules: updatedModules, affectedRulesCount };
 }
 
-/**
- * Deletes a compliance module and updates referencing rules & attributes
- */
 export function deleteModule(
   moduleCode: string
 ): { modules: Record<string, { code: string; name: string; category: string }>; affectedRulesCount: number } {
   const current = getStoredModules();
-  const cleanCode = moduleCode.trim().toUpperCase();
+  const cleanCode = moduleCode.trim();
   const prev = current[cleanCode];
+
   const updatedModules = { ...current };
   delete updatedModules[cleanCode];
   saveStoredModules(updatedModules);
@@ -603,7 +506,6 @@ export function deleteModule(
     previousValue: prev,
   });
 
-  // CASCADE TO RULES DATABASE:
   const rules = getStoredDynamicRules();
   let affectedRulesCount = 0;
 
@@ -611,12 +513,8 @@ export function deleteModule(
     let isChanged = false;
     let r = { ...rule };
 
-    if ((r.module_id || '').trim().toUpperCase() === cleanCode) {
+    if ((r.module_id || '').trim() === cleanCode) {
       r.module_id = `[UNLINKED] ${r.module_id}`;
-      isChanged = true;
-    }
-    if ((r.module_code || '').trim().toUpperCase() === cleanCode) {
-      r.module_code = `[UNLINKED] ${r.module_code}`;
       isChanged = true;
     }
 
@@ -631,9 +529,6 @@ export function deleteModule(
   return { modules: updatedModules, affectedRulesCount };
 }
 
-/**
- * Wipes all Rules, Attributes, FCS Categories, Modules, and Change Logs completely from localStorage.
- */
 export function clearAllTaxonomyAndRules(): void {
   saveStoredDynamicRules([]);
   saveStoredAttributes([]);
@@ -645,9 +540,6 @@ export function clearAllTaxonomyAndRules(): void {
   clearAllAuditLogs();
 }
 
-/**
- * Saves all imported datasets into localStorage in one batch.
- */
 export function importAllTaxonomyAndRules(data: {
   rules?: FSSAIRuleRecord[];
   attributes?: AttributeTaxonomyItem[];
@@ -705,7 +597,6 @@ export function importAllTaxonomyAndRules(data: {
     contaminantsMicroCount = data.contaminantsMicro.length;
   }
 
-  // If workbook contains CHANGE_LOG items, write exactly those entries into the Change Log store
   if (data.changeLogs && data.changeLogs.length > 0) {
     changeLogsCount = data.changeLogs.length;
     const cleanLogs = data.changeLogs.map((cl, idx) => ({
@@ -732,5 +623,3 @@ export function importAllTaxonomyAndRules(data: {
     changeLogsCount,
   };
 }
-
-

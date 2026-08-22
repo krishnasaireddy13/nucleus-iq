@@ -1,10 +1,17 @@
 import { FSSAIRuleRecord } from '../types/fssaiRule';
 import { recordAuditChange } from './changeLogStorage';
 import masterDb from '../data/masterDatabase.json';
-import { idbGet, idbSet } from './indexedDBStorage';
-
-const LOCAL_STORAGE_KEY = 'LABELMATE_PRO_ALL_INDIA_RULES_V4';
-const IS_CLEARED_KEY = 'LABELMATE_RULES_DB_CLEARED_V4';
+import { db, hasRealFirebaseConfig } from './firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  writeBatch
+} from 'firebase/firestore';
 
 // In-memory cache initialized with master database catalog to guarantee immediate synchronous render
 const defaultCatalog = sanitizeAndFillRuleParameters((masterDb.rules as unknown as FSSAIRuleRecord[]) || []);
@@ -12,27 +19,19 @@ const defaultCatalog = sanitizeAndFillRuleParameters((masterDb.rules as unknown 
 let inMemoryRulesCache: FSSAIRuleRecord[] = defaultCatalog;
 let isDbInitialized = false;
 
-// Async background loader to sync with IndexedDB
-async function initFromIndexedDB(): Promise<void> {
-  if (isDbInitialized) return;
+// Async background loader to sync with Firestore
+export async function initRulesFromCloud(): Promise<void> {
+  if (isDbInitialized || !hasRealFirebaseConfig) return;
   try {
-    const isCleared = await idbGet<boolean>(IS_CLEARED_KEY);
-    if (isCleared === true) {
-      inMemoryRulesCache = [];
-      isDbInitialized = true;
-      return;
-    }
-
-    const stored = await idbGet<FSSAIRuleRecord[]>(LOCAL_STORAGE_KEY);
-    if (stored !== null && Array.isArray(stored)) {
-      if (stored.length > 0) {
-        inMemoryRulesCache = sanitizeAndFillRuleParameters(stored);
-      } else if (isCleared) {
-        inMemoryRulesCache = [];
-      }
+    const q = query(collection(db, 'dynamic_rules'));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const remote: FSSAIRuleRecord[] = [];
+      snap.forEach((d) => remote.push(d.data() as FSSAIRuleRecord));
+      inMemoryRulesCache = sanitizeAndFillRuleParameters(remote);
     }
   } catch (err) {
-    console.warn('IndexedDB initial rules load notice:', err);
+    console.warn('Firestore initial rules load notice:', err);
   } finally {
     isDbInitialized = true;
   }
@@ -40,7 +39,42 @@ async function initFromIndexedDB(): Promise<void> {
 
 // Trigger background async load immediately on module load
 if (typeof window !== 'undefined') {
-  initFromIndexedDB();
+  initRulesFromCloud();
+}
+
+/**
+ * Real-time subscription to cloud rules
+ */
+export function subscribeToDynamicRules(onUpdate: (rules: FSSAIRuleRecord[]) => void): () => void {
+  if (!hasRealFirebaseConfig) {
+    onUpdate(inMemoryRulesCache);
+    return () => {};
+  }
+  try {
+    const q = query(collection(db, 'dynamic_rules'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const remote: FSSAIRuleRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            remote.push(docSnap.data() as FSSAIRuleRecord);
+          });
+          inMemoryRulesCache = sanitizeAndFillRuleParameters(remote);
+          onUpdate(inMemoryRulesCache);
+        } else {
+          onUpdate(inMemoryRulesCache);
+        }
+      },
+      (err) => {
+        console.warn('Dynamic rules cloud snapshot notice:', err);
+        onUpdate(inMemoryRulesCache);
+      }
+    );
+  } catch (err) {
+    onUpdate(inMemoryRulesCache);
+    return () => {};
+  }
 }
 
 /**
@@ -108,7 +142,6 @@ function sanitizeAndFillRuleParameters(rules: FSSAIRuleRecord[]): FSSAIRuleRecor
       corrective_action: rule.corrective_action || `Update '${rule.target_field || 'field'}' to comply with ${regBody} regulations.`
     };
 
-    // If rule parameters exist, keep them as specified by the user/catalog
     if (updatedRule.rule_parameters && Object.keys(updatedRule.rule_parameters).length > 0) {
       return updatedRule;
     }
@@ -138,20 +171,6 @@ function sanitizeAndFillRuleParameters(rules: FSSAIRuleRecord[]): FSSAIRuleRecor
 }
 
 export function getStoredDynamicRules(): FSSAIRuleRecord[] {
-  // Try sync localStorage read if available
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        inMemoryRulesCache = sanitizeAndFillRuleParameters(parsed);
-        return inMemoryRulesCache;
-      }
-    }
-  } catch {
-    // Ignore localStorage errors and use in-memory / IndexedDB cache
-  }
-
   return inMemoryRulesCache;
 }
 
@@ -159,27 +178,18 @@ export function saveStoredDynamicRules(rules: FSSAIRuleRecord[]): void {
   const sanitized = sanitizeAndFillRuleParameters(rules);
   inMemoryRulesCache = sanitized;
 
-  // Clear is_cleared flag if rules exist
-  if (sanitized.length > 0) {
-    idbSet(IS_CLEARED_KEY, false);
+  // Sync to Cloud Firestore in batches if configured
+  if (hasRealFirebaseConfig) {
     try {
-      localStorage.removeItem(IS_CLEARED_KEY);
-    } catch {}
-  } else {
-    idbSet(IS_CLEARED_KEY, true);
-    try {
-      localStorage.setItem(IS_CLEARED_KEY, 'true');
-    } catch {}
-  }
-
-  // Save to IndexedDB asynchronously (no 5MB quota restriction)
-  idbSet(LOCAL_STORAGE_KEY, sanitized);
-
-  // Best effort sync save to localStorage (if under 5MB)
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(sanitized));
-  } catch {
-    // Ignore localStorage quota exceeded errors since IndexedDB holds full data
+      // Background sync custom/edited rules
+      rules.forEach(async (r) => {
+        const ruleId = r.original_rule_id || r.provisional_rule_id || r.rule_id || 'RULE';
+        const docRef = doc(db, 'dynamic_rules', ruleId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+        await setDoc(docRef, r, { merge: true });
+      });
+    } catch (err) {
+      console.warn('Failed to sync dynamic rules to Firestore:', err);
+    }
   }
 }
 
@@ -249,6 +259,15 @@ export function deleteDynamicRule(rule_id: string): FSSAIRuleRecord[] {
   const previous = current.find((r) => isRuleMatch(r, rule_id));
   const updated = current.filter((r) => !isRuleMatch(r, rule_id));
   saveStoredDynamicRules(updated);
+
+  if (hasRealFirebaseConfig) {
+    try {
+      const docRef = doc(db, 'dynamic_rules', rule_id.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      deleteDoc(docRef).catch(console.warn);
+    } catch (e) {
+      console.warn('Failed to delete rule from Firestore:', e);
+    }
+  }
 
   recordAuditChange({
     entityType: 'RULE',

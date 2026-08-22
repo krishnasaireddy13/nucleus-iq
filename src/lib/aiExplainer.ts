@@ -1,20 +1,16 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { ComplianceIssue, AIExplanationResult } from '../types/fssai';
 
-// Local storage key for user-provided Gemini API key
-const GEMINI_API_KEY_STORAGE_KEY = 'labelmate_gemini_api_key';
+let inMemoryGeminiApiKey: string = import.meta.env.VITE_GEMINI_API_KEY || '';
 
 export function getStoredGeminiApiKey(): string {
-  return localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) || import.meta.env.VITE_GEMINI_API_KEY || '';
+  return inMemoryGeminiApiKey;
 }
 
 export function setStoredGeminiApiKey(apiKey: string): void {
-  if (apiKey) {
-    localStorage.setItem(GEMINI_API_KEY_STORAGE_KEY, apiKey.trim());
-  } else {
-    localStorage.removeItem(GEMINI_API_KEY_STORAGE_KEY);
-  }
+  inMemoryGeminiApiKey = apiKey ? apiKey.trim() : (import.meta.env.VITE_GEMINI_API_KEY || '');
 }
+
 
 /**
  * Validates if the provided string is a non-empty API Key

@@ -142,6 +142,8 @@ export const WorkspaceTeamChatView: React.FC<WorkspaceTeamChatViewProps> = ({ cu
     });
   };
 
+  const [mobileChannelDrawerOpen, setMobileChannelDrawerOpen] = useState(false);
+
   return (
     <div className="space-y-4">
       {/* Header */}
@@ -160,34 +162,61 @@ export const WorkspaceTeamChatView: React.FC<WorkspaceTeamChatViewProps> = ({ cu
           </p>
         </div>
 
-        <button
-          onClick={() => setIsAddChannelModalOpen(true)}
-          className="btn-modern-primary text-xs py-2 px-3.5 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Chat Channel</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {/* Mobile Channel Switcher Button */}
+          <button
+            onClick={() => setMobileChannelDrawerOpen(!mobileChannelDrawerOpen)}
+            className="md:hidden btn-modern-secondary text-xs py-2 px-3 flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <Hash className="w-4 h-4 text-blue-600" />
+            <span>Channels ({channels.length})</span>
+          </button>
+
+          <button
+            onClick={() => setIsAddChannelModalOpen(true)}
+            className="btn-modern-primary text-xs py-2 px-3.5 flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Chat Channel</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Chat Interface */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 h-[600px] bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-        {/* Left: Channels Sidebar */}
-        <div className="md:col-span-1 border-r border-slate-200 bg-slate-50/70 p-3 flex flex-col justify-between space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 min-h-[550px] h-[75vh] max-h-[750px] bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden relative">
+        {/* Left: Channels Sidebar (Desktop & Mobile Drawer) */}
+        <div
+          className={`md:col-span-1 border-r border-slate-200 bg-slate-50/90 p-3 flex flex-col justify-between space-y-4 transition-all duration-200 z-20 ${
+            mobileChannelDrawerOpen
+              ? 'absolute inset-0 bg-white md:static flex'
+              : 'hidden md:flex'
+          }`}
+        >
           <div className="space-y-3">
             <div className="flex items-center justify-between px-2">
               <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
                 Channels ({channels.length})
               </span>
-              <button
-                onClick={() => setIsAddChannelModalOpen(true)}
-                className="text-slate-400 hover:text-blue-600 p-0.5 transition cursor-pointer"
-                title="Create Channel"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setIsAddChannelModalOpen(true)}
+                  className="text-slate-400 hover:text-blue-600 p-1 transition cursor-pointer"
+                  title="Create Channel"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                {mobileChannelDrawerOpen && (
+                  <button
+                    onClick={() => setMobileChannelDrawerOpen(false)}
+                    className="md:hidden text-slate-500 hover:text-slate-900 p-1"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+            <div className="space-y-1 max-h-[50vh] md:max-h-72 overflow-y-auto pr-1">
               {channels.map((ch) => {
                 const isActive = ch.id === activeChannelId;
                 return (
@@ -198,7 +227,10 @@ export const WorkspaceTeamChatView: React.FC<WorkspaceTeamChatViewProps> = ({ cu
                         ? 'bg-blue-600 text-white shadow-xs'
                         : 'text-slate-700 hover:bg-slate-200/60'
                     }`}
-                    onClick={() => setActiveChannelId(ch.id)}
+                    onClick={() => {
+                      setActiveChannelId(ch.id);
+                      setMobileChannelDrawerOpen(false);
+                    }}
                   >
                     <div className="flex items-center gap-2 truncate">
                       <span>{ch.icon}</span>
@@ -245,22 +277,23 @@ export const WorkspaceTeamChatView: React.FC<WorkspaceTeamChatViewProps> = ({ cu
         </div>
 
         {/* Right: Messages Stream & Input */}
-        <div className="md:col-span-3 flex flex-col justify-between p-4 sm:p-6 bg-white overflow-hidden">
+        <div className="md:col-span-3 flex flex-col justify-between p-3 sm:p-6 bg-white overflow-hidden">
           {/* Channel Header */}
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 flex-shrink-0">
             <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <span>{currentChannel.icon}</span>
                 <span>#{currentChannel.name}</span>
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-1">
                 {currentChannel.topic}
               </p>
             </div>
-            <div className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded-md">
+            <div className="hidden xs:block text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded-md">
               Mention with <strong className="text-blue-600 font-bold">@Name</strong>
             </div>
           </div>
+
 
           {/* Messages Feed (Messenger / Chat App Layout) */}
           <div className="flex-1 overflow-y-auto py-4 space-y-4 pr-2">

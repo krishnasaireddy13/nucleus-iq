@@ -1,6 +1,8 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { RecipeState, CalculatedNutritionPer100g, HFSSScoreReport, ClaimValidationResult } from '../types/formulation';
 import { getStoredGeminiApiKey, generateContentWithModelFallback } from './aiExplainer';
+import { BACKEND_URL } from './auditApi';
+
 
 export interface AIRecipeRecommendation {
   summary: string;
@@ -31,7 +33,7 @@ export async function getAIRecipeReformulation(
 ): Promise<AIRecipeRecommendation> {
   // 1. Try Local Fine-Tuned Ollama Gateway (:8000) first for offline LLM speed
   try {
-    const localRes = await fetch('http://localhost:8000/api/v1/audit', {
+    const localRes = await fetch(`${BACKEND_URL}/api/v1/audit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

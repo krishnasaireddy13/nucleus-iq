@@ -1,11 +1,23 @@
 /**
- * Comprehensive Persistent Storage & Audit Database Layer
- * Stores audited product payloads, compliance reports, and R&D recipe formulations in IndexedDB / LocalStorage
- * with full deletion and retrieval capabilities for both LabelMate and RecipeMate.
+ * Comprehensive Persistent Cloud Storage & Audit Database Layer
+ * All audited product payloads, compliance reports, and R&D recipe formulations
+ * are stored DIRECTLY in Google Cloud Firestore in real time.
+ * No localStorage / sessionStorage persistence used.
  */
 
 import { FSSAILabelAuditPayload, AuditReportResponse } from '../types/fssaiAudit';
 import { RecipeState, CalculatedNutritionPer100g } from '../types/formulation';
+import { db, hasRealFirebaseConfig, getWorkspaceActiveSession } from './firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  writeBatch
+} from 'firebase/firestore';
 
 export interface SavedAuditRecord {
   id: string;
@@ -18,6 +30,8 @@ export interface SavedAuditRecord {
   violationsCount: number;
   payload: FSSAILabelAuditPayload;
   report: AuditReportResponse;
+  createdByEmail?: string;
+  createdByName?: string;
 }
 
 export interface SavedRecipeRecord {
@@ -33,96 +47,217 @@ export interface SavedRecipeRecord {
   proteinG: number;
   recipe: RecipeState;
   nutrition: CalculatedNutritionPer100g;
+  createdByEmail?: string;
+  createdByName?: string;
 }
 
-const AUDIT_RECORDS_KEY = 'labelmate_saved_audit_records';
-const RECIPE_RECORDS_KEY = 'recipemate_saved_recipe_records';
+// In-memory runtime state for immediate responsiveness
+let inMemoryAuditRecords: SavedAuditRecord[] = [];
+let inMemoryRecipeRecords: SavedRecipeRecord[] = [];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. LABELMATE AUDIT DATABASE OPERATIONS
+// 1. LABELMATE CLOUD AUDIT DATABASE OPERATIONS
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function getSavedAuditRecords(): SavedAuditRecord[] {
+  return inMemoryAuditRecords;
+}
+
+export async function fetchAuditRecordsFromCloud(): Promise<SavedAuditRecord[]> {
+  if (!hasRealFirebaseConfig) return inMemoryAuditRecords;
   try {
-    const raw = localStorage.getItem(AUDIT_RECORDS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const q = query(collection(db, 'saved_audits'));
+    const snap = await getDocs(q);
+    const remote: SavedAuditRecord[] = [];
+    snap.forEach((d) => remote.push(d.data() as SavedAuditRecord));
+    remote.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    inMemoryAuditRecords = remote;
+    return remote;
   } catch (err) {
-    console.error('Failed to load audit records:', err);
-    return [];
+    console.warn('Error fetching audits from Firestore:', err);
+    return inMemoryAuditRecords;
   }
 }
 
-export function saveAuditRecord(payload: FSSAILabelAuditPayload, report: AuditReportResponse): SavedAuditRecord {
-  const existing = getSavedAuditRecords();
-  const prodName = (payload.product_metadata.product_name || 'Untitled Formulation').trim();
+export function subscribeToAuditRecords(onUpdate: (audits: SavedAuditRecord[]) => void): () => void {
+  if (!hasRealFirebaseConfig) {
+    onUpdate(inMemoryAuditRecords);
+    return () => {};
+  }
+  try {
+    const q = query(collection(db, 'saved_audits'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const remote: SavedAuditRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          remote.push(docSnap.data() as SavedAuditRecord);
+        });
+        remote.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+        inMemoryAuditRecords = remote;
+        onUpdate(remote);
+      },
+      (err) => {
+        console.warn('Audit records cloud snapshot notice:', err);
+        onUpdate(inMemoryAuditRecords);
+      }
+    );
+  } catch (err) {
+    onUpdate(inMemoryAuditRecords);
+    return () => {};
+  }
+}
+
+export async function saveAuditRecord(
+  payload: FSSAILabelAuditPayload,
+  report: AuditReportResponse
+): Promise<SavedAuditRecord> {
+  const prodName = (payload.product_metadata?.product_name || 'Untitled Formulation').trim();
+  const session = getWorkspaceActiveSession();
   
-  // Find if this product already has a saved record
-  const existingIdx = existing.findIndex(
-    r => r.productName.toLowerCase() === prodName.toLowerCase()
+  // Find if product already has a record in memory to preserve ID
+  const existingIdx = inMemoryAuditRecords.findIndex(
+    (r) => r.productName.toLowerCase() === prodName.toLowerCase()
   );
 
-  const id = existingIdx >= 0 ? existing[existingIdx].id : `audit_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+  const id = existingIdx >= 0
+    ? inMemoryAuditRecords[existingIdx].id
+    : `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
   const newRecord: SavedAuditRecord = {
     id,
     timestamp: new Date().toISOString(),
     productName: prodName,
-    category: payload.product_metadata.category || 'General Food',
-    fcsCategoryCode: payload.product_metadata.fcs_category_code || '01.0',
+    category: payload.product_metadata?.category || 'General Food',
+    fcsCategoryCode: payload.product_metadata?.fcs_category_code || '01.0',
     complianceScore: report.audit_summary.compliance_score_percentage,
     overallStatus: report.audit_summary.overall_status,
     violationsCount: report.audit_summary.failed_rules,
     payload,
     report,
+    createdByEmail: session?.email || 'team@labelmate.io',
+    createdByName: session?.name || 'Regulatory Specialist',
   };
 
-  let updated: SavedAuditRecord[];
+  // Update in-memory
   if (existingIdx >= 0) {
-    // Replace existing entry and move to top
-    updated = [newRecord, ...existing.filter((_, idx) => idx !== existingIdx)];
+    inMemoryAuditRecords = [newRecord, ...inMemoryAuditRecords.filter((_, i) => i !== existingIdx)];
   } else {
-    updated = [newRecord, ...existing];
+    inMemoryAuditRecords = [newRecord, ...inMemoryAuditRecords];
   }
 
-  localStorage.setItem(AUDIT_RECORDS_KEY, JSON.stringify(updated));
+  // Push directly to Cloud Firestore
+  if (hasRealFirebaseConfig) {
+    try {
+      const docRef = doc(db, 'saved_audits', id);
+      await setDoc(docRef, newRecord, { merge: true });
+    } catch (err) {
+      console.error('Failed to sync audit record to Firestore:', err);
+    }
+  }
+
   return newRecord;
 }
 
-export function deleteAuditRecord(id: string): SavedAuditRecord[] {
-  const existing = getSavedAuditRecords();
-  const filtered = existing.filter((r) => r.id !== id);
-  localStorage.setItem(AUDIT_RECORDS_KEY, JSON.stringify(filtered));
-  return filtered;
+export async function deleteAuditRecord(id: string): Promise<SavedAuditRecord[]> {
+  inMemoryAuditRecords = inMemoryAuditRecords.filter((r) => r.id !== id);
+
+  if (hasRealFirebaseConfig) {
+    try {
+      await deleteDoc(doc(db, 'saved_audits', id));
+    } catch (err) {
+      console.error('Failed to delete audit record from Firestore:', err);
+    }
+  }
+
+  return inMemoryAuditRecords;
 }
 
-export function clearAllAuditRecords(): void {
-  localStorage.removeItem(AUDIT_RECORDS_KEY);
-}
+export async function clearAllAuditRecords(): Promise<void> {
+  const current = [...inMemoryAuditRecords];
+  inMemoryAuditRecords = [];
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 2. RECIPEMATE FORMULATION DATABASE OPERATIONS
-// ─────────────────────────────────────────────────────────────────────────────
-
-export function getSavedRecipeRecords(): SavedRecipeRecord[] {
-  try {
-    const raw = localStorage.getItem(RECIPE_RECORDS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch (err) {
-    console.error('Failed to load recipe records:', err);
-    return [];
+  if (hasRealFirebaseConfig) {
+    try {
+      const batch = writeBatch(db);
+      current.forEach((r) => {
+        batch.delete(doc(db, 'saved_audits', r.id));
+      });
+      await batch.commit();
+    } catch (err) {
+      console.error('Failed to clear audit records on Firestore:', err);
+    }
   }
 }
 
-export function saveRecipeRecord(recipe: RecipeState, nutrition: CalculatedNutritionPer100g): SavedRecipeRecord {
-  const existing = getSavedRecipeRecords();
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. RECIPEMATE CLOUD FORMULATION DATABASE OPERATIONS
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function getSavedRecipeRecords(): SavedRecipeRecord[] {
+  return inMemoryRecipeRecords;
+}
+
+export async function fetchRecipeRecordsFromCloud(): Promise<SavedRecipeRecord[]> {
+  if (!hasRealFirebaseConfig) return inMemoryRecipeRecords;
+  try {
+    const q = query(collection(db, 'saved_recipes'));
+    const snap = await getDocs(q);
+    const remote: SavedRecipeRecord[] = [];
+    snap.forEach((d) => remote.push(d.data() as SavedRecipeRecord));
+    remote.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    inMemoryRecipeRecords = remote;
+    return remote;
+  } catch (err) {
+    console.warn('Error fetching recipes from Firestore:', err);
+    return inMemoryRecipeRecords;
+  }
+}
+
+export function subscribeToRecipeRecords(onUpdate: (recipes: SavedRecipeRecord[]) => void): () => void {
+  if (!hasRealFirebaseConfig) {
+    onUpdate(inMemoryRecipeRecords);
+    return () => {};
+  }
+  try {
+    const q = query(collection(db, 'saved_recipes'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const remote: SavedRecipeRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          remote.push(docSnap.data() as SavedRecipeRecord);
+        });
+        remote.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+        inMemoryRecipeRecords = remote;
+        onUpdate(remote);
+      },
+      (err) => {
+        console.warn('Recipe records cloud snapshot notice:', err);
+        onUpdate(inMemoryRecipeRecords);
+      }
+    );
+  } catch (err) {
+    onUpdate(inMemoryRecipeRecords);
+    return () => {};
+  }
+}
+
+export async function saveRecipeRecord(
+  recipe: RecipeState,
+  nutrition: CalculatedNutritionPer100g
+): Promise<SavedRecipeRecord> {
   const recipeName = (recipe.name || 'Untitled Recipe Formulation').trim();
+  const session = getWorkspaceActiveSession();
   
-  // Find if already exists by ID or exact recipe name
-  const existingIndex = existing.findIndex(
-    r => (recipe.id && r.id === recipe.id) || r.name.toLowerCase() === recipeName.toLowerCase()
+  const existingIndex = inMemoryRecipeRecords.findIndex(
+    (r) => (recipe.id && r.id === recipe.id) || r.name.toLowerCase() === recipeName.toLowerCase()
   );
 
-  const id = existingIndex >= 0 ? existing[existingIndex].id : (recipe.id && !recipe.id.startsWith('rec_manual_') ? recipe.id : `recipe_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`);
-  
+  const id = existingIndex >= 0
+    ? inMemoryRecipeRecords[existingIndex].id
+    : (recipe.id && !recipe.id.startsWith('rec_manual_') ? recipe.id : `recipe_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+
   const newRecord: SavedRecipeRecord = {
     id,
     timestamp: new Date().toISOString(),
@@ -136,27 +271,56 @@ export function saveRecipeRecord(recipe: RecipeState, nutrition: CalculatedNutri
     proteinG: nutrition.proteinG,
     recipe: { ...recipe, id, name: recipeName },
     nutrition,
+    createdByEmail: session?.email || 'team@recipemate.io',
+    createdByName: session?.name || 'R&D Formulation Engineer',
   };
 
-  let updated: SavedRecipeRecord[];
   if (existingIndex >= 0) {
-    // Replace existing entry and move to front
-    updated = [newRecord, ...existing.filter((_, idx) => idx !== existingIndex)];
+    inMemoryRecipeRecords = [newRecord, ...inMemoryRecipeRecords.filter((_, idx) => idx !== existingIndex)];
   } else {
-    updated = [newRecord, ...existing];
+    inMemoryRecipeRecords = [newRecord, ...inMemoryRecipeRecords];
   }
 
-  localStorage.setItem(RECIPE_RECORDS_KEY, JSON.stringify(updated));
+  // Push directly to Cloud Firestore
+  if (hasRealFirebaseConfig) {
+    try {
+      const docRef = doc(db, 'saved_recipes', id);
+      await setDoc(docRef, newRecord, { merge: true });
+    } catch (err) {
+      console.error('Failed to sync recipe record to Firestore:', err);
+    }
+  }
+
   return newRecord;
 }
 
-export function deleteRecipeRecord(id: string): SavedRecipeRecord[] {
-  const existing = getSavedRecipeRecords();
-  const filtered = existing.filter((r) => r.id !== id);
-  localStorage.setItem(RECIPE_RECORDS_KEY, JSON.stringify(filtered));
-  return filtered;
+export async function deleteRecipeRecord(id: string): Promise<SavedRecipeRecord[]> {
+  inMemoryRecipeRecords = inMemoryRecipeRecords.filter((r) => r.id !== id);
+
+  if (hasRealFirebaseConfig) {
+    try {
+      await deleteDoc(doc(db, 'saved_recipes', id));
+    } catch (err) {
+      console.error('Failed to delete recipe record from Firestore:', err);
+    }
+  }
+
+  return inMemoryRecipeRecords;
 }
 
-export function clearAllRecipeRecords(): void {
-  localStorage.removeItem(RECIPE_RECORDS_KEY);
+export async function clearAllRecipeRecords(): Promise<void> {
+  const current = [...inMemoryRecipeRecords];
+  inMemoryRecipeRecords = [];
+
+  if (hasRealFirebaseConfig) {
+    try {
+      const batch = writeBatch(db);
+      current.forEach((r) => {
+        batch.delete(doc(db, 'saved_recipes', r.id));
+      });
+      await batch.commit();
+    } catch (err) {
+      console.error('Failed to clear recipe records on Firestore:', err);
+    }
+  }
 }

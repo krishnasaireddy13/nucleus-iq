@@ -24,8 +24,10 @@ import {
   saveAuditRecord,
   deleteAuditRecord,
   clearAllAuditRecords,
+  subscribeToAuditRecords,
   SavedAuditRecord
 } from '../../lib/auditStorage';
+
 
 interface AuditDashboardContainerProps {
   payload?: FSSAILabelAuditPayload;
@@ -69,6 +71,13 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
   const [testResults, setTestResults] = useState<{ allPassed: boolean; results: TestCaseResult[] } | null>(null);
   const [savedRecords, setSavedRecords] = useState<SavedAuditRecord[]>(() => getSavedAuditRecords());
 
+  useEffect(() => {
+    const unsubscribe = subscribeToAuditRecords((cloudRecords) => {
+      setSavedRecords(cloudRecords);
+    });
+    return () => unsubscribe();
+  }, []);
+
   const executeAudit = async (targetPayload: FSSAILabelAuditPayload) => {
     // If payload is empty / blank, do not trigger audit engine or generate dummy error report
     if (!targetPayload.product_metadata?.product_name && (!targetPayload.ingredients_panel?.ingredient_list || targetPayload.ingredients_panel.ingredient_list.length === 0)) {
@@ -84,26 +93,26 @@ export const AuditDashboardContainer: React.FC<AuditDashboardContainerProps> = (
     setReport(result.report);
     setEngineSource(result.source);
     
-    // Automatically persist audit record to database
+    // Automatically persist audit record directly to cloud database
     if (result.report) {
-      saveAuditRecord(targetPayload, result.report);
-      setSavedRecords(getSavedAuditRecords());
+      await saveAuditRecord(targetPayload, result.report);
     }
     
     setIsAuditing(false);
   };
 
-  const handleDeleteRecord = (id: string) => {
-    const updated = deleteAuditRecord(id);
+  const handleDeleteRecord = async (id: string) => {
+    const updated = await deleteAuditRecord(id);
     setSavedRecords(updated);
   };
 
-  const handleClearAllRecords = () => {
-    if (window.confirm('Are you sure you want to permanently delete all saved audit database records?')) {
-      clearAllAuditRecords();
+  const handleClearAllRecords = async () => {
+    if (window.confirm('Are you sure you want to permanently delete all saved cloud audit database records?')) {
+      await clearAllAuditRecords();
       setSavedRecords([]);
     }
   };
+
 
   const handleLoadRecord = (rec: SavedAuditRecord) => {
     setCurrentPayload(rec.payload);

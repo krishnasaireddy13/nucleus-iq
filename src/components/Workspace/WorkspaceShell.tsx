@@ -45,13 +45,18 @@ import {
 import {
   getStoredFeedbackSubmissions,
   getStoredAuthorizedUsers,
+  subscribeToFeedbacks,
+  subscribeToAuthorizedUsers,
   signOutWorkspace
 } from '../../lib/firebase';
 import {
   getStoredProjects,
   getStoredTasks,
   getStoredStickyNotes,
-  getStoredTodos
+  getStoredTodos,
+  subscribeToWorkspaceProjects,
+  subscribeToWorkspaceTasks,
+  subscribeToWorkspaceStickyNotes
 } from '../../lib/workspaceStorage';
 import {
   getStoredAttributes,
@@ -106,46 +111,49 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [feedbacks, setFeedbacks] = useState<FeedbackSubmission[]>(() => getStoredFeedbackSubmissions());
   const [authorizedUsers, setAuthorizedUsers] = useState<WorkspaceAuthorizedUser[]>(() => getStoredAuthorizedUsers());
-  const [counts, setCounts] = useState<{
-    rules: number;
-    feedbacks: number;
-    projects: number;
-    tasks: number;
-    notes: number;
-  }>({
-    rules: 0,
-    feedbacks: 0,
-    projects: 0,
-    tasks: 0,
-    notes: 0,
-  });
+  const [projectsCount, setProjectsCount] = useState<number>(0);
+  const [tasksCount, setTasksCount] = useState<number>(0);
+  const [notesCount, setNotesCount] = useState<number>(0);
+
+  // Subscribe to all collections live from Firestore
+  useEffect(() => {
+    const unsubFeedbacks = subscribeToFeedbacks((liveFeedbacks) => {
+      setFeedbacks(liveFeedbacks);
+    });
+
+    const unsubUsers = subscribeToAuthorizedUsers((liveUsers) => {
+      setAuthorizedUsers(liveUsers);
+    });
+
+    const unsubProjects = subscribeToWorkspaceProjects((liveProjects) => {
+      setProjectsCount(liveProjects.length);
+    });
+
+    const unsubTasks = subscribeToWorkspaceTasks((liveTasks) => {
+      setTasksCount(liveTasks.length);
+    });
+
+    const unsubNotes = subscribeToWorkspaceStickyNotes((liveNotes) => {
+      const myNotes = liveNotes.filter(
+        (n) => !n.userEmail || n.userEmail.toLowerCase() === userSession.email.toLowerCase()
+      );
+      setNotesCount(myNotes.length);
+    });
+
+    return () => {
+      unsubFeedbacks();
+      unsubUsers();
+      unsubProjects();
+      unsubTasks();
+      unsubNotes();
+    };
+  }, [userSession.email]);
 
   const refreshAllCounts = () => {
-    const fbs = getStoredFeedbackSubmissions();
-    const users = getStoredAuthorizedUsers();
-    const rules = getStoredDynamicRules();
-    const projs = getStoredProjects();
-    const tasks = getStoredTasks();
-    const allNotes = getStoredStickyNotes();
-    // User-specific notes count for sidebar badge
-    const myNotes = allNotes.filter(
-      (n) => !n.userEmail || n.userEmail.toLowerCase() === userSession.email.toLowerCase()
-    );
-
-    setFeedbacks(fbs);
-    setAuthorizedUsers(users);
-    setCounts({
-      rules: rules.length,
-      feedbacks: fbs.length,
-      projects: projs.length,
-      tasks: tasks.length,
-      notes: myNotes.length,
-    });
+    // Counts and collections are automatically kept live by Firestore subscriptions
   };
 
-  useEffect(() => {
-    refreshAllCounts();
-  }, [activeTab, userSession.email]);
+  const dynamicRulesCount = getStoredDynamicRules().length;
 
   const navItems: {
     group: string;
@@ -160,16 +168,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     {
       group: 'Corporate Work & Collab',
       items: [
-        { id: 'productivity' as WorkspaceTab, label: 'Workspace Home', icon: Home, count: counts.notes, highlight: true },
-        { id: 'projects' as WorkspaceTab, label: 'Projects & Tasks', icon: FolderGit2, count: counts.projects },
+        { id: 'productivity' as WorkspaceTab, label: 'Workspace Home', icon: Home, count: notesCount, highlight: true },
+        { id: 'projects' as WorkspaceTab, label: 'Projects & Tasks', icon: FolderGit2, count: projectsCount },
         { id: 'team-chat' as WorkspaceTab, label: 'Team Chat & @Tags', icon: MessageCircle },
       ],
     },
     {
       group: 'Regulatory Intelligence',
       items: [
-        { id: 'rules-matrix' as WorkspaceTab, label: 'Statutory Matrix', icon: BookOpen, count: counts.rules },
-        { id: 'feedback-center' as WorkspaceTab, label: 'Customer Feedbacks', icon: MessageSquare, count: counts.feedbacks },
+        { id: 'rules-matrix' as WorkspaceTab, label: 'Statutory Matrix', icon: BookOpen, count: dynamicRulesCount },
+        { id: 'feedback-center' as WorkspaceTab, label: 'Customer Feedbacks', icon: MessageSquare, count: feedbacks.length },
         { id: 'whitelist-team' as WorkspaceTab, label: 'Team Members Whitelist', icon: Users, count: authorizedUsers.length },
       ],
     },

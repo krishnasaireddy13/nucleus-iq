@@ -13,8 +13,6 @@ export interface AuditChangeLogEntry {
 
 import masterDb from '../data/masterDatabase.json';
 
-const CHANGE_LOG_STORAGE_KEY = 'NUCLEUS_IQ_AUDIT_CHANGE_LOG_V3';
-
 const DEFAULT_INITIAL_LOGS: AuditChangeLogEntry[] = ((masterDb as any).changeLogs || []).map((cl: any, idx: number) => ({
   id: `LOG-EXCEL-${idx + 1}`,
   timestamp: new Date(Date.now() - (idx * 60000)).toISOString(),
@@ -26,32 +24,19 @@ const DEFAULT_INITIAL_LOGS: AuditChangeLogEntry[] = ((masterDb as any).changeLog
   user: 'Database Lead / FSSAI Architect',
 }));
 
+// In-memory runtime state — no localStorage
+let inMemoryChangeLogs: AuditChangeLogEntry[] = [...DEFAULT_INITIAL_LOGS];
+
 export function getStoredChangeLogs(): AuditChangeLogEntry[] {
-  try {
-    const raw = localStorage.getItem(CHANGE_LOG_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to load change logs:', err);
-  }
-  saveStoredChangeLogs(DEFAULT_INITIAL_LOGS);
-  return DEFAULT_INITIAL_LOGS;
+  return inMemoryChangeLogs;
 }
 
 export const CHANGELOG_UPDATED_EVENT = 'nucleus-changelog-updated';
 
 export function saveStoredChangeLogs(logs: AuditChangeLogEntry[]): void {
-  try {
-    localStorage.setItem(CHANGE_LOG_STORAGE_KEY, JSON.stringify(logs.slice(0, 1000))); // Keep last 1000 entries
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(CHANGELOG_UPDATED_EVENT, { detail: logs }));
-    }
-  } catch (err) {
-    console.error('Failed to save change logs:', err);
+  inMemoryChangeLogs = logs.slice(0, 1000);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CHANGELOG_UPDATED_EVENT, { detail: inMemoryChangeLogs }));
   }
 }
 
@@ -59,9 +44,9 @@ export function recordAuditChange(entry: Omit<AuditChangeLogEntry, 'id' | 'times
   const currentLogs = getStoredChangeLogs();
   const newEntry: AuditChangeLogEntry = {
     ...entry,
-    id: `LOG-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`,
+    id: `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
     timestamp: new Date().toISOString(),
-    user: entry.user || 'Compliance Officer',
+    user: entry.user || 'Regulatory Lead',
   };
 
   const updated = [newEntry, ...currentLogs];
@@ -70,5 +55,8 @@ export function recordAuditChange(entry: Omit<AuditChangeLogEntry, 'id' | 'times
 }
 
 export function clearAllAuditLogs(): void {
-  saveStoredChangeLogs([]);
+  inMemoryChangeLogs = [];
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CHANGELOG_UPDATED_EVENT, { detail: [] }));
+  }
 }

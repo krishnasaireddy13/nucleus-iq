@@ -56,7 +56,10 @@ interface RulesManagerProps {
   onOpenEditModulePage?: (mod: { code: string; name: string; category: string }) => void;
 }
 
+import { BACKEND_URL } from '../../lib/auditApi';
+
 export const RulesManager: React.FC<RulesManagerProps> = ({
+
   onOpenAddAttributePage,
   onOpenEditAttributePage,
   onOpenAddCategoryPage,
@@ -87,8 +90,9 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
   const fetchSqlRules = async () => {
     setIsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/api/v1/rules?fcs_code=ALL');
+      const response = await fetch(`${BACKEND_URL}/api/v1/rules?fcs_code=ALL`);
       if (response.ok) {
+
         const data = await response.json();
         if (data.rules && Array.isArray(data.rules) && data.rules.length > 0) {
           const formatted: FSSAIRuleRecord[] = data.rules.map((r: any, idx: number) => ({
