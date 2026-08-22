@@ -342,12 +342,23 @@ export async function addAuthorizedUserToDatabase(
   user: WorkspaceAuthorizedUser
 ): Promise<{ success: boolean; error?: string }> {
   const normalizedEmail = user.email.trim().toLowerCase();
-  const userToSave: WorkspaceAuthorizedUser = { ...user, email: normalizedEmail };
+  const userToSave: WorkspaceAuthorizedUser = {
+    email: normalizedEmail,
+    name: user.name || normalizedEmail.split('@')[0],
+    role: user.role || 'REGULATORY_SPECIALIST',
+    addedBy: user.addedBy || 'Admin',
+    addedAt: user.addedAt || new Date().toISOString(),
+    notes: user.notes ? user.notes.trim() : '',
+  };
 
   try {
     if (hasRealFirebaseConfig) {
       const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
-      await setDoc(doc(db, 'workspace_authorized_users', docKey), userToSave, { merge: true });
+      // Create clean payload with zero undefined fields for Firestore
+      const cleanPayload = Object.fromEntries(
+        Object.entries(userToSave).filter(([_, v]) => v !== undefined)
+      );
+      await setDoc(doc(db, 'workspace_authorized_users', docKey), cleanPayload, { merge: true });
     }
 
     inMemoryAuthorizedTeam = [
@@ -360,6 +371,7 @@ export async function addAuthorizedUserToDatabase(
     return { success: false, error: err?.message || 'Failed to save authorized user to Firebase' };
   }
 }
+
 
 export async function removeAuthorizedUserFromDatabase(
   email: string
