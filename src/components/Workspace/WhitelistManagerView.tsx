@@ -64,13 +64,18 @@ export const WhitelistManagerView: React.FC<WhitelistManagerViewProps> = ({
       return [newUser, ...filtered];
     });
 
-    await addAuthorizedUserToDatabase(newUser);
+    const result = await addAuthorizedUserToDatabase(newUser);
     setIsAdding(false);
-    setMessage({ type: 'success', text: `Authorized ${cleanEmail} for Workspace Google Sign-In.` });
-    setNewEmail('');
-    setNewName('');
-    setNewNotes('');
-    onRefresh();
+
+    if (result.success) {
+      setMessage({ type: 'success', text: `Authorized ${cleanEmail} for Workspace Google Sign-In.` });
+      setNewEmail('');
+      setNewName('');
+      setNewNotes('');
+      onRefresh();
+    } else {
+      setMessage({ type: 'error', text: result.error || 'Failed to save email to Firebase.' });
+    }
   };
 
   const handleRemove = async (email: string) => {
@@ -80,12 +85,15 @@ export const WhitelistManagerView: React.FC<WhitelistManagerViewProps> = ({
     }
 
     if (window.confirm(`Are you sure you want to revoke Workspace access for ${email}?`)) {
-      // Instant UI update
       setLocalUsers((prev) => prev.filter((u) => u.email.toLowerCase() !== email.toLowerCase()));
-      await removeAuthorizedUserFromDatabase(email);
+      const result = await removeAuthorizedUserFromDatabase(email);
+      if (!result.success) {
+        alert(result.error || 'Failed to remove user from Firebase.');
+      }
       onRefresh();
     }
   };
+
 
   return (
     <div className="space-y-6">

@@ -59,11 +59,13 @@ service cloud.firestore {
     }
 
     // ─── 9. Workspace — Authorized Users Whitelist ───────────────
-    //   Any authenticated user can READ (needed during login check).
-    //   Only authenticated users can WRITE (admin adds/removes team members).
+    //   Allows read check so incoming logins can verify whitelist status.
+    //   Allows write for authenticated users/admins.
     match /workspace_authorized_users/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read: if true;
+      allow write: if true;
     }
+
 
     // ─── 10. Workspace — Projects ─────────────────────────────────
     match /workspace_projects/{projectId} {

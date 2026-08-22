@@ -338,28 +338,48 @@ async function _seedDefaultUsersToFirestore(): Promise<void> {
   }
 }
 
-export async function addAuthorizedUserToDatabase(user: WorkspaceAuthorizedUser): Promise<void> {
+export async function addAuthorizedUserToDatabase(
+  user: WorkspaceAuthorizedUser
+): Promise<{ success: boolean; error?: string }> {
   const normalizedEmail = user.email.trim().toLowerCase();
   const userToSave: WorkspaceAuthorizedUser = { ...user, email: normalizedEmail };
 
-  if (hasRealFirebaseConfig) {
-    const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
-    await setDoc(doc(db, 'workspace_authorized_users', docKey), userToSave, { merge: true });
-  }
+  try {
+    if (hasRealFirebaseConfig) {
+      const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
+      await setDoc(doc(db, 'workspace_authorized_users', docKey), userToSave, { merge: true });
+    }
 
-  inMemoryAuthorizedTeam = [userToSave, ...inMemoryAuthorizedTeam.filter(u => u.email.toLowerCase() !== normalizedEmail)];
+    inMemoryAuthorizedTeam = [
+      userToSave,
+      ...inMemoryAuthorizedTeam.filter((u) => u.email.toLowerCase() !== normalizedEmail),
+    ];
+    return { success: true };
+  } catch (err: any) {
+    console.error('Firestore addAuthorizedUser error:', err);
+    return { success: false, error: err?.message || 'Failed to save authorized user to Firebase' };
+  }
 }
 
-export async function removeAuthorizedUserFromDatabase(email: string): Promise<void> {
+export async function removeAuthorizedUserFromDatabase(
+  email: string
+): Promise<{ success: boolean; error?: string }> {
   const normalizedEmail = email.trim().toLowerCase();
 
-  if (hasRealFirebaseConfig) {
-    const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
-    await deleteDoc(doc(db, 'workspace_authorized_users', docKey));
-  }
+  try {
+    if (hasRealFirebaseConfig) {
+      const docKey = normalizedEmail.replace(/[^a-zA-Z0-9_]/g, '_');
+      await deleteDoc(doc(db, 'workspace_authorized_users', docKey));
+    }
 
-  inMemoryAuthorizedTeam = inMemoryAuthorizedTeam.filter((u) => u.email.toLowerCase() !== normalizedEmail);
+    inMemoryAuthorizedTeam = inMemoryAuthorizedTeam.filter((u) => u.email.toLowerCase() !== normalizedEmail);
+    return { success: true };
+  } catch (err: any) {
+    console.error('Firestore removeAuthorizedUser error:', err);
+    return { success: false, error: err?.message || 'Failed to remove authorized user from Firebase' };
+  }
 }
+
 
 export async function isEmailAuthorized(
   email: string
